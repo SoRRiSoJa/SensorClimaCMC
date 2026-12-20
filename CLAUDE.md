@@ -174,7 +174,7 @@ sem neon/roxo/glow/badges decorativos; gráficos com rótulo direto e acessívei
 ## 8. Git
 
 - `main`: somente a estrutura de pastas (`.gitkeep`) + `.gitignore`/`.gitattributes`.
-- `test` e `prd` criadas a partir de `main`.
+- `test` e `prd` criadas a partir de `main`. **Branch padrão do GitHub: `prd`** (a página do repositório mostra o README de produção).
 - **Todo desenvolvimento é commitado em `test`**. `prd` só recebe merge/PR vindo de `test` — nunca commit direto.
 - Repositório GitHub: `SoRRiSoJa/SensorClimaCMC` (privado por padrão).
 - Nunca commitar `.env` (credenciais) — usar `.env.example`. Repositório **público**.
