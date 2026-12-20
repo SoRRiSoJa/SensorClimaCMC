@@ -34,11 +34,14 @@ banner() {
   printf '\n%s  Sensor Clima%s %s— Central de Monitoramento e Controle%s\n' "$B" "$R" "$D" "$R"
 }
 
+# Há terminal utilizável? (/dev/tty pode existir sem terminal controlador: cron, CI)
+tty_ok() { (: < /dev/tty) 2> /dev/null; }
+
 # Pergunta sim/não lendo do terminal (funciona também em "curl | bash").
 confirm() {
   local question="$1" default="${2:-s}" answer
   [[ "${SENSORCLIMA_YES:-}" == 1 ]] && return 0
-  if [[ ! -r /dev/tty ]]; then [[ "$default" == s ]]; return; fi
+  tty_ok || return 1   # sem terminal: conservador (use SENSORCLIMA_YES=1 para aceitar)
   local hint="[S/n]"; [[ "$default" == n ]] && hint="[s/N]"
   printf '  %s?%s %s %s ' "$YLW" "$R" "$question" "$hint" > /dev/tty
   read -r answer < /dev/tty || answer=""
@@ -48,7 +51,7 @@ confirm() {
 
 # Perguntas destrutivas: ignoram SENSORCLIMA_YES e, sem terminal, respondem "não".
 confirm_danger() {
-  [[ -r /dev/tty ]] || return 1
+  tty_ok || return 1
   SENSORCLIMA_YES=0 confirm "$1" n
 }
 
@@ -82,7 +85,7 @@ bootstrap() {
     ok "Clonado em $dir ($branch)"
   fi
   chmod +x "$dir/sensorclima.sh"
-  if [[ -r /dev/tty ]]; then exec bash "$dir/sensorclima.sh" "$@" < /dev/tty; fi
+  if tty_ok; then exec bash "$dir/sensorclima.sh" "$@" < /dev/tty; fi
   exec bash "$dir/sensorclima.sh" "$@"
 }
 
