@@ -1,0 +1,15 @@
+<Project Sdk="Microsoft.NET.Sdk.Worker">
+  <PropertyGroup>
+    <UserSecretsId>sensorclima-cmc</UserSecretsId><!-- compartilhado: API, Worker, Simulator -->
+  </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="..\SensorClimaCMC.Infrastructure\SensorClimaCMC.Infrastructure.csproj" />
+    <InternalsVisibleTo Include="SensorClimaCMC.Tests" />
+  </ItemGroup>
+  <ItemGroup>
+    <PackageReference Include="Microsoft.Extensions.Hosting" />
+    <PackageReference Include="Serilog.Extensions.Hosting" />
+    <PackageReference Include="Serilog.Settings.Configuration" />
+    <PackageReference Include="Serilog.Sinks.Console" />
+  </ItemGroup>
+</Project>

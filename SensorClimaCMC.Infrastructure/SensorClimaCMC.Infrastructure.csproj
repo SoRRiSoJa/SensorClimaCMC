@@ -1,0 +1,20 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <ItemGroup>
+    <ProjectReference Include="..\SensorClimaCMC.Application\SensorClimaCMC.Application.csproj" />
+  </ItemGroup>
+  <ItemGroup>
+    <PackageReference Include="Dapper" />
+    <PackageReference Include="Npgsql" />
+    <PackageReference Include="RabbitMQ.Client" />
+    <PackageReference Include="Microsoft.Extensions.Options.ConfigurationExtensions" />
+    <PackageReference Include="Microsoft.Extensions.Options.DataAnnotations" />
+  </ItemGroup>
+  <!-- Scripts SQL versionados em /database são embarcados e aplicados pelo DatabaseMigrator -->
+  <ItemGroup>
+    <EmbeddedResource Include="..\database\Tabelas_novo.sql" LogicalName="Migrations.V0001__Tabelas_novo.sql" />
+    <EmbeddedResource Include="..\database\migrations\*.sql" LogicalName="Migrations.%(Filename)%(Extension)" />
+  </ItemGroup>
+  <ItemGroup>
+    <InternalsVisibleTo Include="SensorClimaCMC.Tests" />
+  </ItemGroup>
+</Project>

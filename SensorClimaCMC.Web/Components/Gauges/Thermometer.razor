@@ -1,0 +1,44 @@
+@* Termômetro vertical em SVG com escala graduada. *@
+<div class="thermo thermo--@LevelCss" role="meter" aria-label="@Label"
+     aria-valuemin="@Svg.F(Min)" aria-valuemax="@Svg.F(Max)" aria-valuenow="@(Value is null ? null : Svg.F(Value.Value))"
+     aria-valuetext="@(Value is null ? "sem dados" : $"{Display.Number(Value, Decimals)} {Unit}")">
+    <svg viewBox="0 0 92 230" aria-hidden="true" focusable="false">
+        <rect class="thermo__tube" x="24" y="8" width="22" height="@Svg.F(TubeBottom - 8 + 6)" rx="11" />
+        <circle class="thermo__tube" cx="35" cy="196" r="24" />
+        @if (Value is { } v)
+        {
+            var y = YOf(v);
+            <rect class="thermo__fill" x="29" y="@Svg.F(y)" width="12" height="@Svg.F(TubeBottom - y + 8)" rx="6" />
+        }
+        <circle class="thermo__fill@(Value is null ? " thermo__fill--empty" : "")" cx="35" cy="196" r="17" />
+        @foreach (var tick in GaugeMath.NiceTicks(Min, Max, 6))
+        {
+            var ty = YOf(tick);
+            <g>
+                <line class="thermo__tick" x1="50" x2="58" y1="@Svg.F(ty)" y2="@Svg.F(ty)" />
+                <text class="thermo__tick-label" x="62" y="@Svg.F(ty + 4)">@Display.Number(tick, 0)</text>
+            </g>
+        }
+    </svg>
+    <div class="thermo__readout">
+        <span class="gauge__number">@Display.Number(Value, Decimals)</span><span class="gauge__unit">@Unit</span>
+        <div class="gauge__label">@Label</div>
+    </div>
+</div>
+
+@code {
+    private const double TubeTop = 18, TubeBottom = 172;
+
+    [Parameter, EditorRequired] public string Label { get; set; } = string.Empty;
+    [Parameter] public decimal? Value { get; set; }
+    [Parameter] public string Unit { get; set; } = "°C";
+    [Parameter] public decimal Min { get; set; } = -10;
+    [Parameter] public decimal Max { get; set; } = 50;
+    [Parameter] public int Decimals { get; set; } = 1;
+    [Parameter] public decimal? WarningLow { get; set; }
+    [Parameter] public decimal? WarningHigh { get; set; }
+
+    private double YOf(decimal value) => TubeBottom - (TubeBottom - TubeTop) * GaugeMath.Fraction(value, Min, Max);
+
+    private string LevelCss => GaugeMath.Level(Value, WarningLow, WarningHigh).ToString().ToLowerInvariant();
+}

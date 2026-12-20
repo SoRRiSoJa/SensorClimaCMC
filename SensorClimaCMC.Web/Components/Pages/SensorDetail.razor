@@ -1,0 +1,198 @@
+@page "/sensors/{Id:guid}"
+@implements IDisposable
+@using SensorClimaCMC.Contracts.Readings
+@using SensorClimaCMC.Contracts.Realtime
+@using SensorClimaCMC.Contracts.Sensors
+@inject SensorClimaApiClient Api
+@inject RealtimeFeed Feed
+@inject Display Display
+
+<PageTitle>@(_sensor?.Name ?? "Sensor") · Sensor Clima</PageTitle>
+
+@if (_notFound)
+{
+    <h1>Sensor não encontrado</h1>
+    <p><a href="">Voltar ao painel</a></p>
+}
+else if (_sensor is null)
+{
+    <p class="muted" aria-busy="true">Carregando…</p>
+}
+else
+{
+    <div class="page-head">
+        <div>
+            <h1>@_sensor.Model <span class="h1-sub">@_sensor.Location</span></h1>
+            <p class="page-head__sub">
+                @_sensor.Name
+                @if (_sensor.LastReadingAt is { } last)
+                {
+                    <text> · última leitura @Display.DateTimeShort(last)</text>
+                }
+                @if (!_sensor.IsActive)
+                {
+                    <text> · inativo (fora do painel)</text>
+                }
+            </p>
+        </div>
+        <div class="segmented" role="group" aria-label="Período">
+            @foreach (var (label, hours) in Ranges)
+            {
+                <button class="segmented__btn" aria-pressed="@(hours == _hours ? "true" : "false")" @onclick="() => SetRangeAsync(hours)">@label</button>
+            }
+        </div>
+    </div>
+
+    @if (_error is not null)
+    {
+        <div class="notice notice--error" role="alert">@_error</div>
+    }
+
+    @foreach (var type in _typesForSensor)
+    {
+        var info = _types[type];
+        _series.TryGetValue(type, out var series);
+        _stats.TryGetValue(type, out var stats);
+        <section class="series" aria-labelledby="series-@type">
+            <div class="series__head">
+                <h2 id="series-@type">@info.Name</h2>
+                @if (stats is not null && stats.Count > 0)
+                {
+                    <dl class="stats">
+                        <div><dt>Agora</dt><dd>@Display.Number(stats.Last, info.Decimals) <small>@info.Unit</small></dd></div>
+                        <div><dt>Mínima</dt><dd>@Display.Number(stats.Min, info.Decimals) <small>@info.Unit</small></dd></div>
+                        <div><dt>Média</dt><dd>@Display.Number(stats.Avg, info.Decimals) <small>@info.Unit</small></dd></div>
+                        <div><dt>Máxima</dt><dd>@Display.Number(stats.Max, info.Decimals) <small>@info.Unit</small></dd></div>
+                        <div><dt>Leituras</dt><dd>@stats.Count.ToString("N0", Display.Culture)</dd></div>
+                    </dl>
+                }
+            </div>
+            @if (series is null)
+            {
+                <p class="muted" aria-busy="true">Carregando série…</p>
+            }
+            else
+            {
+                <LineChart Points="series.Points" From="series.From" To="series.To" Unit="@info.Unit" Decimals="info.Decimals" Label="@info.Name" BucketSeconds="series.BucketSeconds"
+                           Caption="@($"Média por intervalo de {BucketText(series.BucketSeconds)}; a faixa sombreada vai da mínima à máxima de cada intervalo; lacunas indicam períodos sem leituras.")" />
+                @if (series.Points.Count > 0)
+                {
+                    <details class="points">
+                        <summary>Ver valores (@series.Points.Count intervalos)</summary>
+                        <table class="table">
+                            <thead><tr><th scope="col">Início</th><th scope="col" class="num">Média</th><th scope="col" class="num">Mín</th><th scope="col" class="num">Máx</th><th scope="col" class="num">Leituras</th></tr></thead>
+                            <tbody>
+                                @foreach (var p in series.Points.Reverse())
+                                {
+                                    <tr>
+                                        <td>@Display.DateTimeShort(p.Bucket)</td>
+                                        <td class="num">@Display.Number(p.Avg, info.Decimals)</td>
+                                        <td class="num">@Display.Number(p.Min, info.Decimals)</td>
+                                        <td class="num">@Display.Number(p.Max, info.Decimals)</td>
+                                        <td class="num">@p.Count</td>
+                                    </tr>
+                                }
+                            </tbody>
+                        </table>
+                    </details>
+                }
+            }
+        </section>
+    }
+}
+
+@code {
+    private static readonly (string Label, int Hours)[] Ranges = [("1 h", 1), ("6 h", 6), ("24 h", 24), ("7 dias", 168)];
+
+    [Parameter] public Guid Id { get; set; }
+
+    private SensorDto? _sensor;
+    private bool _notFound;
+    private string? _error;
+    private int _hours = 1;
+    private Dictionary<int, ReadingTypeDto> _types = new();
+    private int[] _typesForSensor = [];
+    private readonly Dictionary<int, ReadingSeriesDto> _series = new();
+    private readonly Dictionary<int, ReadingStatsDto> _stats = new();
+    private DateTime _lastRefresh;
+    private readonly CancellationTokenSource _cts = new();
+
+    protected override async Task OnParametersSetAsync()
+    {
+        try
+        {
+            _sensor = await Api.GetSensorAsync(Id, _cts.Token);
+            _notFound = _sensor is null;
+            if (_sensor is null) return;
+            _types = (await Api.GetReadingTypesAsync(_cts.Token)).ToDictionary(t => t.Id);
+            _typesForSensor = _sensor.Model switch
+            {
+                "BME280" => [1, 2, 3, 4],
+                "HDC1080" => [1, 2],
+                "CCS811" => [6, 7],
+                _ => _types.Keys.Order().ToArray()
+            };
+            await LoadSeriesAsync();
+            Feed.ReadingReceived += OnReading;
+        }
+        catch (HttpRequestException ex)
+        {
+            _error = $"Não foi possível falar com a API: {ex.Message}";
+        }
+    }
+
+    private async Task SetRangeAsync(int hours)
+    {
+        _hours = hours;
+        _series.Clear();
+        await LoadSeriesAsync();
+    }
+
+    private async Task LoadSeriesAsync()
+    {
+        var to = DateTime.UtcNow;
+        var from = to.AddHours(-_hours);
+        _lastRefresh = to;
+        try
+        {
+            await Task.WhenAll(_typesForSensor.Select(async type =>
+            {
+                var series = Api.GetSeriesAsync(Id, type, from, to, ct: _cts.Token);
+                var stats = Api.GetStatsAsync(Id, type, from, to, _cts.Token);
+                if (await series is { } s) _series[type] = s;
+                if (await stats is { } st) _stats[type] = st;
+            }));
+            _error = null;
+        }
+        catch (HttpRequestException ex)
+        {
+            _error = $"Falha ao carregar as séries: {ex.Message}";
+        }
+    }
+
+    /// <summary>Novas leituras deste sensor: atualiza a janela de 1 h a cada 15 s (as maiores são agregadas).</summary>
+    private void OnReading(ReadingRegisteredEvent evt)
+    {
+        if (evt.SensorId != Id || _hours > 1 || DateTime.UtcNow - _lastRefresh < TimeSpan.FromSeconds(15)) return;
+        _lastRefresh = DateTime.UtcNow;
+        _ = InvokeAsync(async () =>
+        {
+            await LoadSeriesAsync();
+            StateHasChanged();
+        });
+    }
+
+    private static string BucketText(int seconds) => seconds switch
+    {
+        < 60 => $"{seconds} s",
+        < 3600 => $"{seconds / 60} min",
+        _ => $"{seconds / 3600} h"
+    };
+
+    public void Dispose()
+    {
+        Feed.ReadingReceived -= OnReading;
+        _cts.Cancel();
+        _cts.Dispose();
+    }
+}

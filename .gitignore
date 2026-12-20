@@ -33,3 +33,6 @@ logs/
 # SO
 .DS_Store
 Thumbs.db
+
+# Estado local do sensorclima.sh
+.sensorclima/

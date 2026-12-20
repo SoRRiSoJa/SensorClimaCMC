@@ -1,0 +1,21 @@
+@implements IDisposable
+@inject RealtimeFeed Feed
+<span class="feed feed--@Feed.State.ToString().ToLowerInvariant()" role="status" aria-live="polite">
+    <span class="feed__dot" aria-hidden="true"></span>@Text
+</span>
+
+@code {
+    private string Text => Feed.State switch
+    {
+        FeedState.Live => "Ao vivo",
+        FeedState.Reconnecting => "Reconectando…",
+        FeedState.Connecting => "Conectando…",
+        _ => "Sem conexão em tempo real"
+    };
+
+    protected override void OnInitialized() => Feed.StateChanged += OnState;
+
+    private void OnState(FeedState _) => InvokeAsync(StateHasChanged);
+
+    public void Dispose() => Feed.StateChanged -= OnState;
+}

@@ -1,0 +1,22 @@
+@inherits LayoutComponentBase
+
+<a class="skip-link" href="#main">Ir para o conteúdo</a>
+<header class="topbar">
+    <a class="brand" href="">Sensor Clima <span class="brand__sub">Central de Monitoramento</span></a>
+    <nav class="nav" aria-label="Principal">
+        <NavLink class="nav__link" href="" Match="NavLinkMatch.All">Painel</NavLink>
+        <NavLink class="nav__link" href="readings">Histórico</NavLink>
+        <NavLink class="nav__link" href="sensors" Match="NavLinkMatch.All">Sensores</NavLink>
+        <NavLink class="nav__link" href="system">Sistema</NavLink>
+    </nav>
+</header>
+
+<main id="main" class="main" tabindex="-1">
+    @Body
+</main>
+
+<div id="blazor-error-ui" data-nosnippet>
+    Ocorreu um erro inesperado.
+    <a href="." class="reload">Recarregar</a>
+    <span class="dismiss" role="button" aria-label="Fechar">×</span>
+</div>

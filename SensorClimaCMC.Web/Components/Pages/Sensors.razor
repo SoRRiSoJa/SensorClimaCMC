@@ -1,0 +1,117 @@
+@page "/sensors"
+@using SensorClimaCMC.Contracts.Sensors
+@inject SensorClimaApiClient Api
+@inject Display Display
+
+<PageTitle>Sensores · Sensor Clima</PageTitle>
+
+<div class="page-head">
+    <div>
+        <h1>Sensores</h1>
+        <p class="page-head__sub">O Worker cadastra cada sensor na primeira leitura, pela descrição publicada pelo ESP32 (ex.: “BME280 - ESCRITORIO”). Sensores inativos saem do painel, mas continuam gravando leituras.</p>
+    </div>
+</div>
+
+@if (_error is not null)
+{
+    <div class="notice notice--error" role="alert">@_error</div>
+}
+@if (_sensors is null)
+{
+    <p class="muted" aria-busy="true">Carregando…</p>
+}
+else if (_sensors.Count == 0)
+{
+    <p class="notice">Nenhum sensor cadastrado ainda.</p>
+}
+else
+{
+    <div class="table-wrap">
+        <table class="table">
+            <thead>
+                <tr><th scope="col">Nome (descrição no firmware)</th><th scope="col">Modelo</th><th scope="col">Local</th><th scope="col">Ativo</th><th scope="col">Última leitura</th><th scope="col"><span class="sr-only">Ações</span></th></tr>
+            </thead>
+            <tbody>
+                @foreach (var s in _sensors)
+                {
+                    var draft = _drafts[s.Id];
+                    <tr>
+                        <td><input aria-label="Nome de @s.Name" @bind="draft.Name" maxlength="200" /></td>
+                        <td>@s.Model</td>
+                        <td><input aria-label="Local de @s.Name" @bind="draft.Location" maxlength="100" /></td>
+                        <td><input type="checkbox" aria-label="@s.Name ativo" @bind="draft.IsActive" /></td>
+                        <td>@(s.LastReadingAt is { } at ? Display.DateTimeShort(at) : "—")</td>
+                        <td class="row-actions">
+                            <button class="btn" disabled="@(!draft.IsDirty(s) || _saving == s.Id)" @onclick="() => SaveAsync(s)">
+                                @(_saving == s.Id ? "Salvando…" : "Salvar")
+                            </button>
+                            <a href="sensors/@s.Id">Histórico</a>
+                        </td>
+                    </tr>
+                    @if (_rowMessages.TryGetValue(s.Id, out var message))
+                    {
+                        <tr class="row-message"><td colspan="6" role="status">@message</td></tr>
+                    }
+                }
+            </tbody>
+        </table>
+    </div>
+}
+
+@code {
+    private sealed class Draft
+    {
+        public string Name { get; set; } = string.Empty;
+        public string? Location { get; set; }
+        public bool IsActive { get; set; }
+
+        public bool IsDirty(SensorDto s) => Name != s.Name || (Location ?? "") != (s.Location ?? "") || IsActive != s.IsActive;
+    }
+
+    private List<SensorDto>? _sensors;
+    private readonly Dictionary<Guid, Draft> _drafts = new();
+    private readonly Dictionary<Guid, string> _rowMessages = new();
+    private Guid? _saving;
+    private string? _error;
+
+    protected override async Task OnInitializedAsync()
+    {
+        try
+        {
+            _sensors = (await Api.GetSensorsAsync()).ToList();
+            foreach (var s in _sensors) _drafts[s.Id] = new Draft { Name = s.Name, Location = s.Location, IsActive = s.IsActive };
+        }
+        catch (HttpRequestException ex)
+        {
+            _error = $"Não foi possível falar com a API: {ex.Message}";
+            _sensors = [];
+        }
+    }
+
+    private async Task SaveAsync(SensorDto sensor)
+    {
+        var draft = _drafts[sensor.Id];
+        _saving = sensor.Id;
+        _rowMessages.Remove(sensor.Id);
+        try
+        {
+            var outcome = await Api.UpdateSensorAsync(sensor.Id, new UpdateSensorRequest(draft.Name, draft.Location, draft.IsActive));
+            if (!outcome.Success)
+            {
+                _rowMessages[sensor.Id] = outcome.Error ?? "Falha ao salvar.";
+                return; // mantém o rascunho para correção
+            }
+            var fresh = await Api.GetSensorAsync(sensor.Id);
+            if (fresh is not null) _sensors![_sensors.IndexOf(sensor)] = fresh;
+            _rowMessages[sensor.Id] = "Salvo.";
+        }
+        catch (HttpRequestException ex)
+        {
+            _rowMessages[sensor.Id] = $"Falha ao salvar: {ex.Message}";
+        }
+        finally
+        {
+            _saving = null;
+        }
+    }
+}

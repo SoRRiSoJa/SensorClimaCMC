@@ -1,0 +1,51 @@
+@* Mostrador radial (240°) em SVG. Faixas de atenção marcadas no aro externo. *@
+<div class="gauge gauge--@LevelCss" role="meter" aria-label="@Label"
+     aria-valuemin="@Svg.F(Min)" aria-valuemax="@Svg.F(Max)" aria-valuenow="@(Value is null ? null : Svg.F(Value.Value))"
+     aria-valuetext="@ValueText">
+    <svg viewBox="0 0 200 166" aria-hidden="true" focusable="false">
+        <path class="gauge__track" d="@GaugeMath.Arc(Cx, Cy, R, Start, Start + Sweep)" />
+        @if (WarningLow is { } lo && lo > Min)
+        {
+            <path class="gauge__zone" d="@GaugeMath.Arc(Cx, Cy, R + 13, Start, AngleOf(lo))" />
+        }
+        @if (WarningHigh is { } hi && hi < Max)
+        {
+            <path class="gauge__zone" d="@GaugeMath.Arc(Cx, Cy, R + 13, AngleOf(hi), Start + Sweep)" />
+        }
+        @if (Value is { } v)
+        {
+            <path class="gauge__value" d="@GaugeMath.Arc(Cx, Cy, R, Start, AngleOf(v))" />
+        }
+        <g class="gauge__scale">
+            <text x="@Svg.F(GaugeMath.Point(Cx, Cy, R, Start).X)" y="160" text-anchor="middle">@Display.Number(Min, 0)</text>
+            <text x="@Svg.F(GaugeMath.Point(Cx, Cy, R, Start + Sweep).X)" y="160" text-anchor="middle">@Display.Number(Max, 0)</text>
+        </g>
+    </svg>
+    <div class="gauge__readout">
+        <span class="gauge__number @(NumberText.Length > 5 ? "gauge__number--long" : "")">@NumberText</span><span class="gauge__unit">@Unit</span>
+    </div>
+    <div class="gauge__label">@Label</div>
+</div>
+
+@code {
+    private const double Cx = 100, Cy = 100, R = 72, Start = 150, Sweep = 240;
+
+    [Parameter, EditorRequired] public string Label { get; set; } = string.Empty;
+    [Parameter] public decimal? Value { get; set; }
+    [Parameter] public string Unit { get; set; } = string.Empty;
+    [Parameter] public decimal Min { get; set; }
+    [Parameter] public decimal Max { get; set; } = 100;
+    [Parameter] public int Decimals { get; set; } = 1;
+    [Parameter] public decimal? WarningLow { get; set; }
+    [Parameter] public decimal? WarningHigh { get; set; }
+
+    private string NumberText => Display.Number(Value, Decimals);
+
+    private double AngleOf(decimal value) => Start + Sweep * GaugeMath.Fraction(value, Min, Max);
+
+    private string LevelCss => GaugeMath.Level(Value, WarningLow, WarningHigh).ToString().ToLowerInvariant();
+
+    private string ValueText => Value is null
+        ? "sem dados"
+        : $"{Display.Number(Value, Decimals)} {Unit}" + (GaugeMath.Level(Value, WarningLow, WarningHigh) == GaugeLevel.Warning ? ", fora da faixa recomendada" : "");
+}
