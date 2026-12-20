@@ -1,0 +1,125 @@
+@using SensorClimaCMC.Contracts.Readings
+@inject Display Display
+@* Série agregada: faixa mín–máx (sombra) + média (linha). Rótulo direto no último ponto; sem legenda. *@
+<figure class="chart" data-picture>
+    @if (Points.Count == 0)
+    {
+        <div class="chart__empty">Sem leituras no período.</div>
+    }
+    else
+    {
+        <svg viewBox="0 0 @W @H" role="img" aria-label="@AriaSummary">
+            @foreach (var tick in YTicks)
+            {
+                var y = Y(tick);
+                <g>
+                    <line class="chart__grid" x1="@L" x2="@(W - Rgt)" y1="@Svg.F(y)" y2="@Svg.F(y)" />
+                    <text class="chart__axis" x="@(L - 8)" y="@Svg.F(y + 4)" text-anchor="end">@Display.Number(tick, TickDecimals)</text>
+                </g>
+            }
+            @foreach (var t in XTicks)
+            {
+                <g><text class="chart__axis" x="@Svg.F(X(t))" y="@(H - 6)" text-anchor="middle">@XLabel(t)</text></g>
+            }
+            @foreach (var run in Runs)
+            {
+                <g>
+                    <polygon class="chart__band" points="@BandPoints(run)" />
+                    @if (run.Count == 1)
+                    {
+                        <circle class="chart__dot" cx="@Svg.F(X(run[0].Bucket))" cy="@Svg.F(Y(run[0].Avg))" r="2.5" />
+                    }
+                    else
+                    {
+                        <polyline class="chart__line" points="@LinePoints(run)" />
+                    }
+                </g>
+            }
+            @{
+                var last = Points[^1];
+                var lx = X(last.Bucket);
+                var ly = Y(last.Avg);
+            }
+            <circle class="chart__dot" cx="@Svg.F(lx)" cy="@Svg.F(ly)" r="4" />
+            <text class="chart__end" x="@Svg.F(lx + 8)" y="@Svg.F(ly + 4)">@Display.Number(last.Avg, Decimals) @Unit</text>
+        </svg>
+    }
+    @if (!string.IsNullOrEmpty(Caption))
+    {
+        <figcaption>@Caption</figcaption>
+    }
+</figure>
+
+@code {
+    private const double W = 860, H = 260, L = 56, Rgt = 96, Top = 14, Bottom = 30;
+
+    [Parameter] public IReadOnlyList<SeriesPointDto> Points { get; set; } = [];
+    [Parameter] public DateTime From { get; set; }
+    [Parameter] public DateTime To { get; set; }
+    [Parameter] public string Unit { get; set; } = string.Empty;
+    [Parameter] public int Decimals { get; set; } = 1;
+    [Parameter] public string? Caption { get; set; }
+    [Parameter] public string Label { get; set; } = string.Empty;
+    /// <summary>Tamanho do intervalo; lacunas maiores que 2,5× quebram a linha (não inventa dados).</summary>
+    [Parameter] public int BucketSeconds { get; set; } = 60;
+
+    private decimal _lo, _hi;
+    private IReadOnlyList<decimal> YTicks = [];
+    private int TickDecimals => _hi - _lo < 5 ? Math.Max(Decimals, 1) : 0;
+
+    protected override void OnParametersSet()
+    {
+        if (Points.Count == 0) return;
+        var min = Points.Min(p => p.Min);
+        var max = Points.Max(p => p.Max);
+        var pad = Math.Max((max - min) * 0.1m, 0.5m * (decimal)Math.Pow(10, -Decimals) * 10);
+        YTicks = GaugeMath.NiceTicks(min - pad, max + pad, 5);
+        _lo = Math.Min(YTicks[0], min);
+        _hi = Math.Max(YTicks[^1], max);
+        if (_hi <= _lo) _hi = _lo + 1;
+    }
+
+    private double X(DateTime t)
+    {
+        var span = Math.Max(1, (To - From).TotalSeconds);
+        return L + (t.ToUniversalTime() - From.ToUniversalTime()).TotalSeconds / span * (W - L - Rgt);
+    }
+
+    private double Y(decimal v) => Top + (1 - (double)((v - _lo) / (_hi - _lo))) * (H - Top - Bottom);
+
+    private IEnumerable<DateTime> XTicks => Enumerable.Range(0, 5).Select(i => From + (To - From) * (i / 4.0));
+
+    private string XLabel(DateTime t) => (To - From).TotalHours > 24
+        ? Display.Local(t).ToString("dd/MM HH:mm", Display.Culture)
+        : Display.Local(t).ToString("HH:mm", Display.Culture);
+
+    private IEnumerable<List<SeriesPointDto>> Runs
+    {
+        get
+        {
+            var gap = TimeSpan.FromSeconds(BucketSeconds * 2.5);
+            var run = new List<SeriesPointDto>();
+            foreach (var p in Points)
+            {
+                if (run.Count > 0 && p.Bucket - run[^1].Bucket > gap)
+                {
+                    yield return run;
+                    run = new List<SeriesPointDto>();
+                }
+                run.Add(p);
+            }
+            if (run.Count > 0) yield return run;
+        }
+    }
+
+    private string LinePoints(List<SeriesPointDto> run) => string.Join(' ', run.Select(p => $"{Svg.F(X(p.Bucket))},{Svg.F(Y(p.Avg))}"));
+
+    private string BandPoints(List<SeriesPointDto> run) =>
+        string.Join(' ', run.Select(p => $"{Svg.F(X(p.Bucket))},{Svg.F(Y(p.Max))}")
+            .Concat(Enumerable.Reverse(run).Select(p => $"{Svg.F(X(p.Bucket))},{Svg.F(Y(p.Min))}")));
+
+    private string AriaSummary => Points.Count == 0 ? $"{Label}: sem dados" :
+        $"{Label}: {Points.Count} intervalos entre {Display.DateTimeShort(From)} e {Display.DateTimeShort(To)}; " +
+        $"mínima {Display.Number(Points.Min(p => p.Min), Decimals)} {Unit}, máxima {Display.Number(Points.Max(p => p.Max), Decimals)} {Unit}, " +
+        $"última média {Display.Number(Points[^1].Avg, Decimals)} {Unit}.";
+}

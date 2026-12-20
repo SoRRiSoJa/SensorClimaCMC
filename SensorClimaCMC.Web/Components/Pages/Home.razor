@@ -1,0 +1,275 @@
+@page "/"
+@implements IAsyncDisposable
+@using SensorClimaCMC.Contracts.Dashboard
+@using SensorClimaCMC.Contracts.Readings
+@using SensorClimaCMC.Contracts.Realtime
+@inject SensorClimaApiClient Api
+@inject RealtimeFeed Feed
+@inject Display Display
+@inject ILogger<Home> Logger
+
+<PageTitle>Painel · Sensor Clima</PageTitle>
+
+<div class="page-head">
+    <div>
+        <h1>Painel</h1>
+        <p class="page-head__sub">
+            @if (_dashboard is not null)
+            {
+                <text>@_sensors.Count sensores · atualizado às @Display.Time(_now)</text>
+            }
+            else
+            {
+                <text>Carregando leituras…</text>
+            }
+        </p>
+    </div>
+    <FeedStatus />
+</div>
+
+@if (_error is not null)
+{
+    <div class="notice notice--error" role="alert">
+        <p>Não foi possível falar com a API: @_error</p>
+        <button class="btn" @onclick="LoadAsync">Tentar de novo</button>
+    </div>
+}
+else if (_dashboard is null)
+{
+    <p class="muted" aria-busy="true">Carregando…</p>
+}
+else if (_sensors.Count == 0)
+{
+    <div class="notice">
+        <p>Nenhum sensor publicou leituras ainda.</p>
+        <p class="muted">O ESP32 publica em <code>sensors/readings/{type}</code> no broker MQTT (porta 1883). Sem hardware, rode o simulador:
+            <code>docker compose --profile simulator up -d simulator</code>.</p>
+    </div>
+}
+else
+{
+    @foreach (var place in _sensors.Values.GroupBy(s => s.Location ?? "Sem local").OrderBy(g => g.Key))
+    {
+        <section class="place" aria-labelledby="place-@place.Key">
+            <h2 class="place__title" id="place-@place.Key">@place.Key</h2>
+            <p class="place__summary">@Summary(place)</p>
+
+            @foreach (var sensor in place.OrderBy(s => ModelOrder(s.Model)))
+            {
+                var stale = IsStale(sensor);
+                <article class="sensor @(stale ? "sensor--stale" : "")" aria-labelledby="sensor-@sensor.Id">
+                    <header class="sensor__head">
+                        <h3 id="sensor-@sensor.Id">@sensor.Model</h3>
+                        <span class="sensor__name">@sensor.Name</span>
+                        <span class="fresh @(stale ? "fresh--stale" : sensor.LastAt is null ? "fresh--none" : "fresh--live")">
+                            @if (sensor.LastAt is { } at)
+                            {
+                                <text>@(stale ? "desatualizado · " : "")última leitura @Display.Age(at, _now)</text>
+                            }
+                            else
+                            {
+                                <text>sem leituras</text>
+                            }
+                        </span>
+                        <a class="sensor__link" href="sensors/@sensor.Id">Histórico</a>
+                    </header>
+                    <div class="sensor__instruments">
+                        @foreach (var type in TypesFor(sensor))
+                        {
+                            var info = TypeInfo(type);
+                            var value = sensor.Values.TryGetValue(type, out var v) ? v.Value : (decimal?)null;
+                            <div class="instrument @(type == 4 ? "instrument--plain" : type == 1 ? "instrument--thermo" : "")">
+                                @if (type == 1)
+                                {
+                                    <Thermometer Label="@info.Name" Value="value" Unit="@info.Unit" Min="info.ScaleMin" Max="info.ScaleMax"
+                                                 Decimals="info.Decimals" WarningLow="info.WarningLow" WarningHigh="info.WarningHigh" />
+                                }
+                                else if (type == 4)
+                                {
+                                    <div class="metric">
+                                        <span class="gauge__label">@info.Name</span>
+                                        <span><span class="gauge__number">@Display.Number(value, info.Decimals)</span><span class="gauge__unit">@info.Unit</span></span>
+                                        <span class="muted small">estimada pela pressão</span>
+                                    </div>
+                                }
+                                else
+                                {
+                                    <RadialGauge Label="@info.Name" Value="value" Unit="@info.Unit" Min="info.ScaleMin" Max="info.ScaleMax"
+                                                 Decimals="info.Decimals" WarningLow="info.WarningLow" WarningHigh="info.WarningHigh" />
+                                }
+                                <Sparkline Samples="Feed.Recent(sensor.Id, type, _window)" Decimals="info.Decimals" Minutes="Display.SparklineMinutes" />
+                            </div>
+                        }
+                    </div>
+                </article>
+            }
+        </section>
+    }
+
+    <footer class="dash-foot">
+        <span>Mensageria: @_dashboard.Messaging.InboxPending pendentes · @(_dashboard.Messaging.InboxFailed + _dashboard.Messaging.InboxDeadLetter) com falha · outbox @_dashboard.Messaging.OutboxPending pendentes</span>
+        <a href="system">Detalhes</a>
+    </footer>
+}
+
+@code {
+    private sealed class SensorView
+    {
+        public required Guid Id { get; init; }
+        public required string Name { get; init; }
+        public required string Model { get; init; }
+        public string? Location { get; init; }
+        public DateTime? LastAt { get; set; }
+        public Dictionary<int, (decimal Value, DateTime At)> Values { get; } = new();
+    }
+
+    private static readonly int[] Bme280Types = [1, 2, 3, 4];
+    private static readonly int[] Hdc1080Types = [1, 2];
+    private static readonly int[] Ccs811Types = [6, 7];
+
+    private DashboardDto? _dashboard;
+    private Dictionary<int, ReadingTypeDto> _types = new();
+    private Dictionary<Guid, SensorView> _sensors = new();
+    private string? _error;
+    private DateTime _now = DateTime.UtcNow;
+    private TimeSpan _window;
+    private PeriodicTimer? _timer;
+    private readonly CancellationTokenSource _cts = new();
+    private int _reloading;
+
+    protected override async Task OnInitializedAsync()
+    {
+        _window = TimeSpan.FromMinutes(Display.SparklineMinutes);
+        await LoadAsync();
+        Feed.ReadingReceived += OnReading;
+        _ = TickAsync();
+    }
+
+    private async Task LoadAsync()
+    {
+        try
+        {
+            _error = null;
+            _dashboard = await Api.GetDashboardAsync(_cts.Token);
+            if (_dashboard is null) return;
+            _types = _dashboard.ReadingTypes.ToDictionary(t => t.Id);
+            _sensors = _dashboard.Sensors.ToDictionary(s => s.Id, s =>
+            {
+                var view = new SensorView { Id = s.Id, Name = s.Name, Model = s.Model, Location = s.Location, LastAt = s.LastReadingAt };
+                foreach (var v in s.Values) view.Values[v.Type] = (v.Value, v.RegisterDate);
+                return view;
+            });
+            _now = DateTime.UtcNow;
+            await SeedSparklinesAsync();
+        }
+        catch (Exception ex) when (ex is HttpRequestException or TaskCanceledException or System.Text.Json.JsonException)
+        {
+            Logger.LogWarning(ex, "Falha ao carregar o painel");
+            _error = ex.Message;
+        }
+    }
+
+    /// <summary>Primeira visita: preenche as mini-séries com o histórico recente (depois o SignalR mantém).</summary>
+    private async Task SeedSparklinesAsync()
+    {
+        var to = DateTime.UtcNow;
+        var from = to - _window;
+        var jobs = _sensors.Values
+            .SelectMany(s => TypesFor(s).Where(t => Feed.Recent(s.Id, t, _window).Count == 0).Select(t => (s.Id, Type: t)))
+            .Select(async k =>
+            {
+                try
+                {
+                    var series = await Api.GetSeriesAsync(k.Id, k.Type, from, to, bucketSeconds: 10, _cts.Token);
+                    if (series is not null)
+                        Feed.Seed(k.Id, k.Type, series.Points.Select(p => new SeriesSample(p.Bucket, p.Avg)));
+                }
+                catch (HttpRequestException ex) { Logger.LogDebug(ex, "Série inicial indisponível"); }
+            });
+        await Task.WhenAll(jobs);
+    }
+
+    private void OnReading(ReadingRegisteredEvent evt) => _ = InvokeAsync(async () =>
+    {
+        if (!_sensors.TryGetValue(evt.SensorId, out var sensor))
+        {
+            // Sensor novo: recarrega o painel uma única vez
+            if (Interlocked.Exchange(ref _reloading, 1) == 0)
+            {
+                try { await LoadAsync(); } finally { Interlocked.Exchange(ref _reloading, 0); }
+                StateHasChanged();
+            }
+            return;
+        }
+        sensor.Values[evt.Type] = (evt.Value, evt.RegisterDate);
+        if (sensor.LastAt is null || evt.RegisterDate > sensor.LastAt) sensor.LastAt = evt.RegisterDate;
+        _now = DateTime.UtcNow;
+        StateHasChanged();
+    });
+
+    private async Task TickAsync()
+    {
+        _timer = new PeriodicTimer(TimeSpan.FromSeconds(5));
+        try
+        {
+            while (await _timer.WaitForNextTickAsync(_cts.Token))
+            {
+                _now = DateTime.UtcNow;
+                await InvokeAsync(StateHasChanged);
+            }
+        }
+        catch (OperationCanceledException) { }
+    }
+
+    private bool IsStale(SensorView s) => s.LastAt is null || _now - s.LastAt.Value > Display.StaleAfter;
+
+    private IEnumerable<int> TypesFor(SensorView s) => s.Model switch
+    {
+        "BME280" => Bme280Types,
+        "HDC1080" => Hdc1080Types,
+        "CCS811" => Ccs811Types,
+        _ => s.Values.Keys.Order()
+    };
+
+    private static int ModelOrder(string model) => model switch { "BME280" => 0, "HDC1080" => 1, "CCS811" => 2, _ => 3 };
+
+    private ReadingTypeDto TypeInfo(int type) =>
+        _types.TryGetValue(type, out var t) ? t : new ReadingTypeDto(type, $"T{type}", $"Tipo {type}", "", 1, 0, 100, null, null);
+
+    /// <summary>Resposta primeiro: uma linha com o estado do ambiente.</summary>
+    private string Summary(IEnumerable<SensorView> place)
+    {
+        var list = place.ToList();
+        decimal? Latest(int type) => list.Where(s => s.Values.ContainsKey(type))
+            .Select(s => s.Values[type]).OrderByDescending(v => v.At).Select(v => (decimal?)v.Value).FirstOrDefault();
+
+        var parts = new List<string>();
+        var temps = list.Where(s => s.Values.ContainsKey(1)).Select(s => s.Values[1].Value).ToList();
+        if (temps.Count > 0)
+        {
+            var text = $"{Display.Number(temps.Average(), 1)} °C";
+            if (temps.Count > 1) text += $" (sensores diferem {Display.Number(temps.Max() - temps.Min(), 1)} °C)";
+            parts.Add(text);
+        }
+        if (Latest(2) is { } h) parts.Add($"umidade {Display.Number(h, 0)} %");
+        if (Latest(3) is { } p) parts.Add($"{Display.Number(p, 0)} hPa");
+        if (Latest(6) is { } co2) parts.Add($"eCO2 {Display.Number(co2, 0)} ppm — {AirQuality(co2)}");
+        return parts.Count == 0 ? "Aguardando leituras." : string.Join(" · ", parts);
+    }
+
+    private static string AirQuality(decimal eco2) => eco2 switch
+    {
+        < 800 => "ar bom",
+        < 1000 => "ar aceitável",
+        < 1500 => "convém ventilar",
+        _ => "ventilar agora"
+    };
+
+    public async ValueTask DisposeAsync()
+    {
+        Feed.ReadingReceived -= OnReading;
+        await _cts.CancelAsync();
+        _timer?.Dispose();
+        _cts.Dispose();
+    }
+}

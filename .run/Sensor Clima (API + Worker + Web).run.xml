@@ -1,0 +1,8 @@
+<component name="ProjectRunConfigurationManager">
+  <configuration default="false" name="Sensor Clima (API + Worker + Web)" type="CompoundRunConfigurationType">
+    <toRun name="SensorClimaCMC.API" type="LaunchSettings" />
+    <toRun name="SensorClimaCMC.Worker" type="LaunchSettings" />
+    <toRun name="SensorClimaCMC.Web" type="LaunchSettings" />
+    <method v="2" />
+  </configuration>
+</component>

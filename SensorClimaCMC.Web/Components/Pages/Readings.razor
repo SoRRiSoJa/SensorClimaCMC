@@ -1,0 +1,142 @@
+@page "/readings"
+@using SensorClimaCMC.Contracts.Common
+@using SensorClimaCMC.Contracts.Readings
+@using SensorClimaCMC.Contracts.Sensors
+@inject SensorClimaApiClient Api
+@inject Display Display
+
+<PageTitle>Histórico · Sensor Clima</PageTitle>
+
+<div class="page-head">
+    <div>
+        <h1>Histórico</h1>
+        <p class="page-head__sub">Leituras individuais, da mais recente para a mais antiga. Horários em @Display.Local(DateTime.UtcNow).ToString("zzz", Display.Culture).</p>
+    </div>
+</div>
+
+<form class="filters" @onsubmit="SearchAsync" @onsubmit:preventDefault>
+    <label>Sensor
+        <select @bind="_sensorId">
+            <option value="">Todos</option>
+            @foreach (var s in _sensors)
+            {
+                <option value="@s.Id">@s.Name</option>
+            }
+        </select>
+    </label>
+    <label>Grandeza
+        <select @bind="_type">
+            <option value="">Todas</option>
+            @foreach (var t in _types)
+            {
+                <option value="@t.Id">@t.Name (@t.Unit)</option>
+            }
+        </select>
+    </label>
+    <label>De <input type="datetime-local" @bind="_from" /></label>
+    <label>Até <input type="datetime-local" @bind="_to" /></label>
+    <label>Por página
+        <select @bind="_pageSize">
+            <option value="25">25</option><option value="50">50</option><option value="100">100</option><option value="250">250</option>
+        </select>
+    </label>
+    <button class="btn btn--primary" type="submit">Filtrar</button>
+</form>
+
+@if (_error is not null)
+{
+    <div class="notice notice--error" role="alert">@_error</div>
+}
+else if (_result is null)
+{
+    <p class="muted" aria-busy="true">Carregando…</p>
+}
+else if (_result.TotalCount == 0)
+{
+    <p class="notice">Nenhuma leitura com esses filtros.</p>
+}
+else
+{
+    <p class="muted" aria-live="polite">@_result.TotalCount.ToString("N0", Display.Culture) leituras · página @_result.Page de @_result.TotalPages</p>
+    <div class="table-wrap">
+        <table class="table">
+            <thead>
+                <tr><th scope="col">Data e hora</th><th scope="col">Sensor</th><th scope="col">Grandeza</th><th scope="col" class="num">Valor</th><th scope="col" class="num">Valor recebido</th></tr>
+            </thead>
+            <tbody>
+                @foreach (var r in _result.Items)
+                {
+                    <tr>
+                        <td>@Display.DateTimeFull(r.RegisterDate)</td>
+                        <td><a href="sensors/@r.SensorId">@r.Description</a></td>
+                        <td>@r.TypeName</td>
+                        <td class="num">@Display.Number(r.Value, Decimals(r.Type)) @r.Unit</td>
+                        <td class="num muted">@(r.RawValue is { } raw ? Display.Number(raw, 2) : "")</td>
+                    </tr>
+                }
+            </tbody>
+        </table>
+    </div>
+    <nav class="pager" aria-label="Paginação">
+        <button class="btn" disabled="@(!_result.HasPrevious)" @onclick="() => GoToAsync(_result.Page - 1)">Anterior</button>
+        <span>@_result.Page / @_result.TotalPages</span>
+        <button class="btn" disabled="@(!_result.HasNext)" @onclick="() => GoToAsync(_result.Page + 1)">Próxima</button>
+    </nav>
+}
+
+@code {
+    private IReadOnlyList<SensorDto> _sensors = [];
+    private IReadOnlyList<ReadingTypeDto> _types = [];
+    private PagedResult<ReadingDto>? _result;
+    private string? _error;
+
+    private string _sensorId = string.Empty;
+    private string _type = string.Empty;
+    private DateTime? _from;
+    private DateTime? _to;
+    private int _pageSize = 50;
+    private int _page = 1;
+
+    protected override async Task OnInitializedAsync()
+    {
+        try
+        {
+            _sensors = await Api.GetSensorsAsync();
+            _types = await Api.GetReadingTypesAsync();
+        }
+        catch (HttpRequestException ex)
+        {
+            _error = $"Não foi possível falar com a API: {ex.Message}";
+            return;
+        }
+        await LoadAsync();
+    }
+
+    private Task SearchAsync() => GoToAsync(1);
+
+    private async Task GoToAsync(int page)
+    {
+        _page = Math.Max(1, page);
+        await LoadAsync();
+    }
+
+    private async Task LoadAsync()
+    {
+        try
+        {
+            _error = null;
+            _result = await Api.GetReadingsAsync(
+                Guid.TryParse(_sensorId, out var sid) ? sid : null,
+                int.TryParse(_type, out var t) ? t : null,
+                _from is { } f ? Display.ToUtc(f) : null,
+                _to is { } e ? Display.ToUtc(e) : null,
+                _page, _pageSize);
+        }
+        catch (HttpRequestException ex)
+        {
+            _error = $"Falha ao consultar: {ex.Message}";
+        }
+    }
+
+    private int Decimals(int type) => _types.FirstOrDefault(t => t.Id == type)?.Decimals ?? 2;
+}

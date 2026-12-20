@@ -1,0 +1,3 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!-- DTOs e eventos compartilhados entre API, Worker e Web: sem dependências externas -->
+</Project>

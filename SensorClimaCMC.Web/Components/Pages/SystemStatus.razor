@@ -1,0 +1,111 @@
+@page "/system"
+@using SensorClimaCMC.Contracts.Systems
+@inject SensorClimaApiClient Api
+@inject RealtimeFeed Feed
+@inject Display Display
+
+<PageTitle>Sistema · Sensor Clima</PageTitle>
+
+<div class="page-head">
+    <div>
+        <h1>Sistema</h1>
+        <p class="page-head__sub">Caminho de cada leitura: ESP32 → MQTT → fila RabbitMQ → Inbox → leitura + Outbox → evento em tempo real.</p>
+    </div>
+    <button class="btn" @onclick="LoadAsync">Atualizar</button>
+</div>
+
+@if (_error is not null)
+{
+    <div class="notice notice--error" role="alert">@_error</div>
+}
+else if (_stats is null)
+{
+    <p class="muted" aria-busy="true">Carregando…</p>
+}
+else
+{
+    <section aria-labelledby="pipeline">
+        <h2 id="pipeline" class="sr-only">Mensageria</h2>
+        <dl class="pipeline">
+            <div><dt>Inbox pendente</dt><dd>@N(_stats.InboxPending)</dd><p>aguardando o Worker</p></div>
+            <div><dt>Inbox processada</dt><dd>@N(_stats.InboxProcessed)</dd><p>retidas por 7 dias</p></div>
+            <div class="@(_stats.InboxFailed > 0 ? "pipeline--warn" : "")"><dt>Rejeitadas</dt><dd>@N(_stats.InboxFailed)</dd><p>payload inválido, sem nova tentativa</p></div>
+            <div class="@(_stats.InboxDeadLetter > 0 ? "pipeline--warn" : "")"><dt>Esgotadas</dt><dd>@N(_stats.InboxDeadLetter)</dd><p>falharam em todas as tentativas</p></div>
+            <div><dt>Outbox pendente</dt><dd>@N(_stats.OutboxPending)</dd><p>eventos ainda não publicados</p></div>
+            <div class="@(_stats.OutboxDeadLetter > 0 ? "pipeline--warn" : "")"><dt>Outbox esgotada</dt><dd>@N(_stats.OutboxDeadLetter)</dd><p>eventos descartados</p></div>
+        </dl>
+        <p class="muted">
+            Última mensagem recebida: @(_stats.LastReceivedAt is { } r ? Display.DateTimeFull(r) : "nenhuma") ·
+            última leitura gravada: @(_stats.LastProcessedAt is { } p ? Display.DateTimeFull(p) : "nenhuma") ·
+            tempo real: <FeedStatus />
+        </p>
+    </section>
+
+    <section aria-labelledby="failed">
+        <h2 id="failed">Mensagens com falha</h2>
+        @if (_failed.Count == 0)
+        {
+            <p class="muted">Nenhuma mensagem com falha.</p>
+        }
+        else
+        {
+            <div class="table-wrap">
+                <table class="table">
+                    <thead><tr><th scope="col">Recebida</th><th scope="col">Tópico</th><th scope="col">Payload</th><th scope="col">Situação</th><th scope="col">Erro</th><th scope="col"><span class="sr-only">Ações</span></th></tr></thead>
+                    <tbody>
+                        @foreach (var m in _failed)
+                        {
+                            <tr>
+                                <td>@Display.DateTimeShort(m.ReceivedAt)</td>
+                                <td><code>@m.Topic</code></td>
+                                <td><code class="payload">@m.Payload</code></td>
+                                <td>@(m.Status == "Failed" ? "Rejeitada" : "Esgotada") · @m.Attempts tentativa(s)</td>
+                                <td class="error-text">@m.LastError</td>
+                                <td><button class="btn" disabled="@(_retrying == m.Id)" @onclick="() => RetryAsync(m.Id)">Reprocessar</button></td>
+                            </tr>
+                        }
+                    </tbody>
+                </table>
+            </div>
+            @if (_message is not null)
+            {
+                <p role="status">@_message</p>
+            }
+        }
+    </section>
+}
+
+@code {
+    private MessagingStatsDto? _stats;
+    private IReadOnlyList<InboxMessageDto> _failed = [];
+    private string? _error;
+    private string? _message;
+    private Guid? _retrying;
+
+    protected override Task OnInitializedAsync() => LoadAsync();
+
+    private async Task LoadAsync()
+    {
+        try
+        {
+            _error = null;
+            _stats = await Api.GetMessagingAsync();
+            _failed = await Api.GetFailedInboxAsync(200);
+        }
+        catch (HttpRequestException ex)
+        {
+            _error = $"Não foi possível falar com a API: {ex.Message}";
+        }
+    }
+
+    private async Task RetryAsync(Guid id)
+    {
+        _retrying = id;
+        var outcome = await Api.RetryInboxAsync(id);
+        _message = outcome.Success ? "Mensagem devolvida para processamento." : outcome.Error;
+        _retrying = null;
+        await LoadAsync();
+    }
+
+    private static string N(long value) => value.ToString("N0", Display.Culture);
+}

@@ -1,0 +1,40 @@
+{
+  "rabbitmq_version": "4.4",
+  "vhosts": [
+    {
+      "name": "/"
+    }
+  ],
+  "exchanges": [
+    {
+      "name": "sensorclima.events",
+      "vhost": "/",
+      "type": "topic",
+      "durable": true,
+      "auto_delete": false,
+      "internal": false,
+      "arguments": {}
+    }
+  ],
+  "queues": [
+    {
+      "name": "sensorclima.readings.ingest",
+      "vhost": "/",
+      "durable": true,
+      "auto_delete": false,
+      "arguments": {
+        "x-queue-type": "classic"
+      }
+    }
+  ],
+  "bindings": [
+    {
+      "source": "amq.topic",
+      "vhost": "/",
+      "destination": "sensorclima.readings.ingest",
+      "destination_type": "queue",
+      "routing_key": "sensors.readings.#",
+      "arguments": {}
+    }
+  ]
+}

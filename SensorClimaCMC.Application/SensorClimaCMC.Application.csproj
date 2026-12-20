@@ -1,0 +1,14 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <ItemGroup>
+    <ProjectReference Include="..\SensorClimaCMC.Domain\SensorClimaCMC.Domain.csproj" />
+    <ProjectReference Include="..\SensorClimaCMC.Contracts\SensorClimaCMC.Contracts.csproj" />
+  </ItemGroup>
+  <ItemGroup>
+    <PackageReference Include="MediatR" />
+    <PackageReference Include="FluentValidation" />
+    <PackageReference Include="FluentValidation.DependencyInjectionExtensions" />
+  </ItemGroup>
+  <ItemGroup>
+    <InternalsVisibleTo Include="SensorClimaCMC.Tests" />
+  </ItemGroup>
+</Project>
