@@ -1,0 +1,35 @@
+# Build
+bin/
+obj/
+out/
+publish/
+artifacts/
+*.user
+*.suo
+*.swp
+
+# IDEs
+.vs/
+.vscode/
+.idea/
+!.idea/.idea.SensorClimaCMC/.idea/runConfigurations/
+*.DotSettings.user
+
+# Testes / cobertura
+TestResults/
+coverage*/
+*.coverage
+
+# Segredos e ambiente local
+.env
+.env.*
+!.env.example
+appsettings.*.local.json
+
+# Logs
+logs/
+*.log
+
+# SO
+.DS_Store
+Thumbs.db
