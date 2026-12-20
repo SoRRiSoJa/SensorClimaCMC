@@ -46,6 +46,12 @@ confirm() {
   [[ "${answer,,}" == s* || "${answer,,}" == y* ]]
 }
 
+# Perguntas destrutivas: ignoram SENSORCLIMA_YES e, sem terminal, respondem "não".
+confirm_danger() {
+  [[ -r /dev/tty ]] || return 1
+  SENSORCLIMA_YES=0 confirm "$1" n
+}
+
 has() { command -v "$1" > /dev/null 2>&1; }
 
 # ── bootstrap: rodando via "curl | bash" ou fora do repositório ──────────────────────
@@ -115,7 +121,7 @@ check_stale_volumes() {
   [[ -z "$vols" ]] && return 0
   warn "Existem volumes de uma instalação anterior, criados com outras senhas:"
   printf '      %s\n' $vols
-  if confirm "Apagar esses volumes (os dados antigos serão perdidos)?" n; then
+  if confirm_danger "Apagar esses volumes (os dados antigos serão perdidos)?"; then
     docker compose down -v --remove-orphans > /dev/null 2>&1 || true
     ok "Volumes antigos removidos"
   else
@@ -413,7 +419,7 @@ cmd_uninstall() {
   local purge=0; [[ "${1:-}" == "--purge" ]] && purge=1
   step "Removendo a stack"
   if (( purge )); then
-    confirm "Apagar também os DADOS (volumes), imagens e user secrets?" n || die "Cancelado."
+    confirm_danger "Apagar também os DADOS (volumes), imagens e user secrets?" || die "Cancelado."
     compose --profile simulator down -v --rmi local --remove-orphans
     has dotnet && dotnet user-secrets clear --id "$SECRETS_ID" > /dev/null 2>&1 || true
   else
