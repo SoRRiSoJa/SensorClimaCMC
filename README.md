@@ -1,84 +1,277 @@
-# Sensor Clima — Central de Monitoramento e Controle (CMC)
+# Sensor Clima — Central de Monitoramento e Controle
 
-Recebe, grava e exibe **em tempo real** as leituras ambientais publicadas via MQTT pelo firmware
-**RemoteSensor** (ESP32 + BME280, HDC1080 e CCS811).
+**Monitore em tempo real a temperatura, a umidade, a pressão e a qualidade do ar medidas por um ESP32, em um painel web.**
 
-```
-ESP32 ──MQTT──▶ RabbitMQ ──▶ Worker (Inbox → PostgreSQL + Outbox) ──▶ API (REST + SignalR) ──▶ Painel Blazor
-```
+O Sensor Clima CMC recebe as leituras que o firmware [RemoteSensor](#o-sensor-esp32) publica via MQTT
+(sensores BME280, HDC1080 e CCS811). Ele grava tudo no PostgreSQL e mostra os valores num painel que se atualiza
+sozinho, com termômetros, mostradores e gráficos de histórico.
 
-- **Painel**: termômetros, gauges de umidade, pressão, eCO2 e eTVOC, além de altitude e sparklines, atualizados ao vivo.
-- **Histórico**: gráficos por sensor (1 h / 6 h / 24 h / 7 dias) com mín/méd/máx e tabela filtrável.
-- **Sistema**: estado da Inbox/Outbox, mensagens rejeitadas e botão de reprocessamento.
-- **API REST** documentada no Swagger, mais um hub SignalR para os eventos em tempo real.
+![.NET 11](https://img.shields.io/badge/.NET-11-512BD4?logo=dotnet&logoColor=white)
+![PostgreSQL 19](https://img.shields.io/badge/PostgreSQL-19-4169E1?logo=postgresql&logoColor=white)
+![RabbitMQ 4.4](https://img.shields.io/badge/RabbitMQ-4.4%20%2B%20MQTT-FF6600?logo=rabbitmq&logoColor=white)
+![Docker](https://img.shields.io/badge/Docker-Compose-2496ED?logo=docker&logoColor=white)
+![Blazor](https://img.shields.io/badge/Blazor-Server-512BD4?logo=blazor&logoColor=white)
 
-## Stack
+![Painel com os sensores em tempo real](docs/images/painel.png)
 
-| Camada | Tecnologia |
-|--------|------------|
-| Runtime | .NET 11, C# (Clean Architecture, CQRS/Vertical Slices) |
-| Banco | PostgreSQL 19, Dapper (sem EF Core), scripts SQL versionados |
-| Mensageria | RabbitMQ 4.4 + plugin MQTT; padrões Inbox, Outbox, idempotência e retry |
-| Aplicação | MediatR 12.5, FluentValidation, Result pattern, Options pattern, Serilog |
-| API | ASP.NET Core Controllers, ProblemDetails, Swagger, SignalR, health checks |
-| Front | Blazor Web App (Interactive Server), componentes SVG próprios |
-| Testes | xUnit v3, Bogus, NSubstitute, Shouldly, Testcontainers |
-| Infra | Docker / Docker Compose |
+---
+
+## Sumário
+
+- [O que o sistema faz](#o-que-o-sistema-faz)
+- [Instalação em uma linha](#instalação-em-uma-linha)
+- [Primeiros passos](#primeiros-passos)
+- [Telas](#telas)
+- [Como funciona](#como-funciona)
+- [API](#api)
+- [Comandos do dia a dia](#comandos-do-dia-a-dia)
+- [Desenvolvimento](#desenvolvimento)
+- [Documentação](#documentação)
+
+---
+
+## O que o sistema faz
+
+| | |
+|---|---|
+| **Painel ao vivo** | Um bloco por sensor: termômetro, mostradores de umidade, pressão, eCO2 e eTVOC, altitude e um mini-gráfico dos últimos 15 minutos. Os valores mudam assim que a leitura chega, sem recarregar a página. |
+| **Estado de cada sensor** | Distingue *ao vivo*, *desatualizado* (sem leitura há mais de 30 s), *sem dados* e *API indisponível*, e mostra a hora da última leitura. |
+| **Resumo por ambiente** | Junta os sensores do mesmo local ("ESCRITORIO") numa frase: temperatura, umidade, pressão e qualidade do ar pelo eCO2 ("ar bom", "ar aceitável", "convém ventilar", "ventilar agora"). |
+| **Histórico** | Gráfico por grandeza em janelas de 1 h, 6 h, 24 h ou 7 dias, com mínima, média e máxima, e uma tabela filtrável e paginada de todas as leituras. |
+| **Cadastro automático** | O sensor é criado na primeira leitura que chega; pelo painel dá para renomear, definir o local e desativar. |
+| **Nada se perde** | Se o banco cair, as leituras esperam na fila e são gravadas quando ele voltar. Leituras repetidas não são duplicadas, e mensagens inválidas ficam visíveis para reprocessar. |
+| **API REST** | Tudo o que o painel mostra está disponível via HTTP, documentado no Swagger, e por WebSocket (SignalR). |
+| **Simulador** | Gera leituras realistas no mesmo formato do ESP32, para usar o sistema sem hardware. |
+
+### Grandezas medidas
+
+| Tipo | Grandeza | Unidade | Sensores |
+|:---:|---|---|---|
+| 1 | Temperatura | °C | BME280, HDC1080 |
+| 2 | Umidade relativa | % | BME280, HDC1080 |
+| 3 | Pressão atmosférica | hPa | BME280 |
+| 4 | Altitude (estimada pela pressão) | m | BME280 |
+| 6 | eCO2 (CO₂ equivalente) | ppm | CCS811 |
+| 7 | eTVOC (compostos orgânicos voláteis) | ppb | CCS811 |
+
+---
 
 ## Instalação em uma linha
+
+**Requisito:** Linux com Docker. Se o Docker não estiver instalado, o script oferece instalar.
 
 ```bash
 curl -fsSL https://raw.githubusercontent.com/SoRRiSoJa/SensorClimaCMC/prd/sensorclima.sh | bash
 ```
 
-Só precisa de Docker. O script cuida do resto:
-- clona o projeto em `~/SensorClimaCMC`;
-- gera o `.env` com senhas aleatórias;
-- resolve conflitos de porta (oferece parar containers que já ocupam 1883, 5432…, sem apagar dados; se não puder, escolhe outra porta);
-- configura os user secrets de desenvolvimento;
-- sobe a stack e espera ficar saudável.
+O que o comando faz:
 
-Se o Docker não estiver instalado, ele oferece instalar.
+1. Baixa o projeto em `~/SensorClimaCMC`.
+2. Cria o arquivo de configuração `.env` com senhas aleatórias.
+3. Verifica as portas. Se alguma já estiver em uso (outro PostgreSQL ou RabbitMQ, por exemplo), pergunta se pode parar o container que a ocupa, sem apagar os dados dele, ou escolhe outra porta livre.
+4. Sobe banco, broker MQTT, API, processador e painel, e espera tudo ficar saudável.
+5. Mostra os endereços de acesso e o que configurar no ESP32.
+
+```text
+  Pronto!
+
+  Painel               http://localhost:5090
+  API (Swagger)        http://localhost:5080/swagger
+  RabbitMQ             http://localhost:15672   (admin)
+
+  ESP32 — config.json → mqtt
+    server 192.168.0.10 · port 1883 · username admin · password: ./sensorclima.sh esp32
+```
+
+Rodar o comando de novo é seguro: ele mantém a configuração e os dados.
+
+> Prefere fazer à mão? `git clone`, `cp .env.example .env` (defina as senhas) e `docker compose up -d --build`.
+> Detalhes em [docs/INSTALACAO.md](docs/INSTALACAO.md).
+
+---
+
+## Primeiros passos
+
+### 1. Abra o painel
+
+```bash
+xdg-open http://localhost:5090          # painel
+xdg-open http://localhost:5080/swagger  # API
+```
+
+De outro computador ou celular na mesma rede, use o IP do servidor: `http://<ip-do-servidor>:5090`.
+
+### 2. Veja dados chegando, mesmo sem ESP32
 
 ```bash
 cd ~/SensorClimaCMC
-./sensorclima.sh sim on      # leituras falsas, sem ESP32
-./sensorclima.sh esp32       # bloco "mqtt" pronto para o config.json do ESP32
-./sensorclima.sh status      # saúde e contadores
-./sensorclima.sh help        # todos os comandos
+./sensorclima.sh sim on     # liga o simulador; os sensores aparecem em ~10 s
+./sensorclima.sh sim off    # desliga
 ```
 
-| Serviço | URL |
-|---------|-----|
-| Painel | http://localhost:5090 |
-| API / Swagger | http://localhost:5080/swagger |
-| Health | http://localhost:5080/health |
-| RabbitMQ (gestão) | http://localhost:15672 |
-| MQTT (ESP32) | `tcp://<servidor>:1883`, tópico `sensors/readings/{tipo}` |
+### 3. Conecte o sensor ESP32
 
-No `config.json` do ESP32, aponte `mqtt.server` para o IP do servidor e use em `mqtt.username` / `mqtt.password`
-os mesmos valores de `RABBITMQ_USER` / `RABBITMQ_PASSWORD`.
+```bash
+./sensorclima.sh esp32
+```
+
+O comando imprime o bloco pronto para o `config.json` do firmware:
+
+```json
+"mqtt": {
+  "server": "192.168.0.10",
+  "port": 1883,
+  "username": "admin",
+  "password": "…",
+  "base_topic": "sensors/readings"
+}
+```
+
+Grave o arquivo no ESP32 (Arduino IDE → *Upload LittleFS*) e reinicie a placa. Os sensores aparecem sozinhos no painel.
+
+#### O sensor ESP32
+
+O firmware RemoteSensor lê os sensores a cada 2 s e publica uma mensagem por grandeza no tópico
+`sensors/readings/{tipo}`:
+
+```json
+{"Description":"BME280 - ESCRITORIO","Type":1,"Value":25.45}
+```
+
+A `Description` ("MODELO - LOCAL") identifica o sensor e o ambiente.
+
+---
+
+## Telas
+
+| Histórico de um sensor | Painel no celular |
+|---|---|
+| ![Gráficos de histórico com mínima, média e máxima](docs/images/sensor.png) | ![Painel no celular](docs/images/celular.png) |
+
+**Sistema:** saúde da mensageria e reprocessamento de mensagens rejeitadas.
+
+![Página Sistema](docs/images/sistema.png)
+
+---
+
+## Como funciona
+
+```mermaid
+flowchart LR
+    ESP["ESP32<br/>BME280 · HDC1080 · CCS811"] -->|MQTT| MQ[("RabbitMQ<br/>fila durável")]
+    MQ --> W["Worker .NET"]
+    W -->|"Inbox → leitura → Outbox<br/>(uma transação)"| DB[("PostgreSQL")]
+    W -->|"evento reading.registered"| MQ
+    MQ --> API["API .NET<br/>REST + SignalR"]
+    DB --> API
+    API -->|"tempo real (SignalR)"| WEB["Painel Blazor"]
+    WEB -->|HTTP| API
+```
+
+- **Worker:** consome a fila e grava cada mensagem numa *Inbox* antes de confirmar o recebimento. Depois processa: cria o sensor se for novo, converte a pressão de Pa para hPa, valida a faixa física e grava a leitura e o evento (*Outbox*) na mesma transação. Falhas temporárias são tentadas de novo, com intervalos crescentes.
+- **API:** expõe os dados via REST e repassa cada nova leitura aos navegadores via SignalR.
+- **Painel:** Blazor Server com mostradores e gráficos SVG próprios, acessíveis e legíveis à distância.
+
+| Camada | Tecnologia |
+|---|---|
+| Linguagem / runtime | C# / .NET 11 — Clean Architecture, CQRS em *vertical slices* |
+| Dados | PostgreSQL 19, Dapper (SQL explícito, sem ORM) |
+| Mensageria | RabbitMQ 4.4 com plugin MQTT; padrões Inbox, Outbox, idempotência e retry |
+| Aplicação | MediatR, FluentValidation, Result pattern, Options pattern, Serilog |
+| Interface | ASP.NET Core (Controllers, Swagger, SignalR) e Blazor |
+| Testes | xUnit v3, Bogus, NSubstitute, Shouldly, Testcontainers |
+| Infraestrutura | Docker Compose; script `sensorclima.sh` |
+
+---
+
+## API
+
+Documentação interativa em **http://localhost:5080/swagger**. Principais rotas:
+
+| Método | Rota | Para quê |
+|---|---|---|
+| GET | `/api/dashboard` | Tudo o que o painel precisa, numa chamada |
+| GET | `/api/sensors` · `/api/sensors/{id}` | Sensores cadastrados |
+| POST · PUT · DELETE | `/api/sensors[/{id}]` | Cadastrar, editar e remover sensores |
+| GET | `/api/sensors/{id}/snapshot` | Última leitura no formato das structs do firmware |
+| GET | `/api/readings` | Histórico paginado (filtros: sensor, tipo, período) |
+| GET | `/api/readings/latest` | Última leitura de cada sensor e grandeza |
+| GET | `/api/readings/series` | Série agregada (média, mín, máx por intervalo) para gráficos |
+| GET | `/api/readings/stats` | Mínima, máxima, média e contagem num período |
+| GET | `/api/system/messaging` | Estado da Inbox e da Outbox |
+| POST | `/api/system/inbox/{id}/retry` | Reprocessar uma mensagem rejeitada |
+| GET | `/health` | Saúde (PostgreSQL + RabbitMQ) |
+| WS | `/hubs/readings` | SignalR: evento `ReadingRegistered` a cada leitura |
+
+```bash
+curl -s "http://localhost:5080/api/readings/latest" | jq
+```
+
+Os erros seguem o padrão ProblemDetails (RFC 9457), e todas as datas estão em UTC.
+
+---
+
+## Comandos do dia a dia
+
+Dentro da pasta do projeto (`~/SensorClimaCMC`):
+
+| Comando | O que faz |
+|---|---|
+| `./sensorclima.sh` | Instala ou sobe tudo e espera ficar saudável |
+| `./sensorclima.sh status` | Containers, saúde e contadores de mensagens |
+| `./sensorclima.sh logs [api worker …]` | Acompanha os logs |
+| `./sensorclima.sh sim on\|off` | Liga ou desliga o simulador |
+| `./sensorclima.sh esp32` | Mostra a configuração MQTT para o ESP32 |
+| `./sensorclima.sh down` / `up` | Para ou sobe a stack (os dados são mantidos) |
+| `./sensorclima.sh update` | Baixa a versão nova e reinstala |
+| `./sensorclima.sh uninstall [--purge]` | Remove; `--purge` apaga também os dados |
+| `./sensorclima.sh help` | Lista completa |
+
+---
 
 ## Desenvolvimento
 
 ```bash
-./sensorclima.sh dev                         # PostgreSQL + RabbitMQ + user secrets (instala o .NET 11 se faltar)
-dotnet run --project SensorClimaCMC.API      # http://localhost:5080
+git clone https://github.com/SoRRiSoJa/SensorClimaCMC.git && cd SensorClimaCMC
+git checkout test
+./sensorclima.sh dev          # PostgreSQL + RabbitMQ no Docker, user secrets, .NET 11 se faltar
+
+dotnet run --project SensorClimaCMC.API        # http://localhost:5080/swagger
 dotnet run --project SensorClimaCMC.Worker
-dotnet run --project SensorClimaCMC.Web      # http://localhost:5090
-dotnet test --project SensorClimaCMC.Tests   # integração precisa de Docker
+dotnet run --project SensorClimaCMC.Web        # http://localhost:5090
+dotnet run --project SensorClimaCMC.Simulator  # opcional
+
+dotnet test --project SensorClimaCMC.Tests     # 71 testes; integração usa Docker
 ```
 
-No Rider, a configuração **"Sensor Clima (API + Worker + Web)"** (pasta `.run/`) sobe os três projetos.
+No **Rider**, a configuração *"Sensor Clima (API + Worker + Web)"* sobe os três projetos de uma vez.
+Nenhuma senha fica no código: em desenvolvimento elas vêm dos *user secrets* (`sensorclima-cmc`), e em produção do `.env`.
+
+```
+SensorClimaCMC/
+├── SensorClimaCMC.Domain/          entidades, structs do firmware, regras
+├── SensorClimaCMC.Application/     casos de uso (CQRS), validações
+├── SensorClimaCMC.Infrastructure/  PostgreSQL (Dapper), RabbitMQ, migrações
+├── SensorClimaCMC.API/             REST, SignalR, health checks
+├── SensorClimaCMC.Worker/          fila MQTT → Inbox → leituras → Outbox
+├── SensorClimaCMC.Web/             painel Blazor
+├── SensorClimaCMC.Simulator/       simulador do ESP32
+├── SensorClimaCMC.Tests/           testes unitários e de integração
+├── database/                       Tabelas_novo.sql e migrações
+├── infra/rabbitmq/                 configuração do broker
+├── docker-compose.yml · Dockerfile · sensorclima.sh
+└── docs/                           documentação
+```
+
+**Branches:** `test` recebe o desenvolvimento; `prd` é produção e só recebe mudanças por pull request vindo de `test`.
+
+---
 
 ## Documentação
 
-- [docs/INSTALACAO.md](docs/INSTALACAO.md): ambiente de desenvolvimento (.NET 11, Rider), servidor e ESP32.
-- [docs/DOCUMENTACAO.md](docs/DOCUMENTACAO.md): arquitetura, fluxo das mensagens, banco, API e front.
-- [CLAUDE.md](CLAUDE.md): plano de implementação e convenções do projeto.
-
-## Branches
-
-- `main`: estrutura base.
-- `test`: todo o desenvolvimento.
-- `prd`: produção; recebe somente merge/PR vindo de `test`.
+| Documento | Conteúdo |
+|---|---|
+| [docs/INSTALACAO.md](docs/INSTALACAO.md) | Instalação detalhada: servidor, desenvolvimento, Rider, ESP32 e solução de problemas |
+| [docs/DOCUMENTACAO.md](docs/DOCUMENTACAO.md) | Arquitetura, contrato do firmware, confiabilidade da mensageria, banco de dados, API e configuração |
+| [CLAUDE.md](CLAUDE.md) | Plano de implementação e convenções do projeto |
+| [database/Tabelas_novo.sql](database/Tabelas_novo.sql) | Script do banco de dados |
