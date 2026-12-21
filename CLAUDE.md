@@ -160,6 +160,7 @@ Swagger em `/swagger`.
 
 Blazor Web App, render mode Interactive Server. Consome somente a API (HttpClient tipado + SignalR client).
 - **Painel** (`/`): um bloco por sensor — termômetro SVG (temperatura), gauges radiais SVG (umidade, pressão, eCO2, eTVOC), altitude, sparkline dos últimos minutos, hora da última leitura e estado (ao vivo / desatualizado / sem dados).
+- **Panorama** (`/overview`): KPIs resumidos; comparação entre sensores de temperatura/umidade (`MultiLineChart` com cor fixa por sensor `--series-N`, `RangeCompare` mín–méd–máx–atual, diferença maior−menor por intervalo); cartões compactos com variação ▲/▼ e mini-série; janela 1h/6h/24h/7d com buckets alinhados (`date_bin`).
 - **Sensor** (`/sensors/{id}`): gráfico de linha por tipo com janela (1h, 6h, 24h, 7d), min/méd/máx.
 - **Histórico** (`/readings`): tabela paginada com filtros.
 - **Sensores** (`/sensors`): cadastro/edição.

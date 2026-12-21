@@ -5,14 +5,17 @@
         <svg viewBox="0 0 @W @H" preserveAspectRatio="none" aria-hidden="true" focusable="false">
             <polyline class="spark__line" points="@Points" vector-effect="non-scaling-stroke" />
         </svg>
-        <div class="spark__legend">
-            <span>@Minutes min</span>
-            <span>mín @Display.Number(MinValue, Decimals) · máx @Display.Number(MaxValue, Decimals)</span>
-        </div>
+        @if (!Compact)
+        {
+            <div class="spark__legend">
+                <span>@Minutes min</span>
+                <span>mín @Display.Number(MinValue, Decimals) · máx @Display.Number(MaxValue, Decimals)</span>
+            </div>
+        }
     }
     else
     {
-        <div class="spark__empty">aguardando leituras</div>
+        <div class="spark__empty">@(Compact ? "sem série" : "aguardando leituras")</div>
     }
 </div>
 
@@ -22,6 +25,8 @@
     [Parameter] public IReadOnlyList<SeriesSample> Samples { get; set; } = [];
     [Parameter] public int Decimals { get; set; } = 1;
     [Parameter] public int Minutes { get; set; } = 15;
+    /// <summary>Sem legenda (cartões compactos do Panorama, que imprimem a variação ao lado).</summary>
+    [Parameter] public bool Compact { get; set; }
 
     private decimal MinValue => Samples.Min(s => s.Value);
     private decimal MaxValue => Samples.Max(s => s.Value);

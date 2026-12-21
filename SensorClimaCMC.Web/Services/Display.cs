@@ -23,6 +23,15 @@ public sealed class Display(IOptions<DisplayOptions> options)
     public static string Number(decimal? value, int decimals) =>
         value is null ? "—" : value.Value.ToString("N" + decimals, Culture);
 
+    /// <summary>Leitura qualitativa do eCO2 (ppm) para os resumos.</summary>
+    public static string AirQuality(decimal eco2) => eco2 switch
+    {
+        < 800 => "ar bom",
+        < 1000 => "ar aceitável",
+        < 1500 => "convém ventilar",
+        _ => "ventilar agora"
+    };
+
     /// <summary>"há 5 s", "há 3 min"… para a idade da última leitura.</summary>
     public static string Age(DateTime utc, DateTime nowUtc)
     {

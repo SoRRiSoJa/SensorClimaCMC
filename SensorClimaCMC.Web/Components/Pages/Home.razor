@@ -253,17 +253,9 @@ else
         }
         if (Latest(2) is { } h) parts.Add($"umidade {Display.Number(h, 0)} %");
         if (Latest(3) is { } p) parts.Add($"{Display.Number(p, 0)} hPa");
-        if (Latest(6) is { } co2) parts.Add($"eCO2 {Display.Number(co2, 0)} ppm — {AirQuality(co2)}");
+        if (Latest(6) is { } co2) parts.Add($"eCO2 {Display.Number(co2, 0)} ppm — {Display.AirQuality(co2)}");
         return parts.Count == 0 ? "Aguardando leituras." : string.Join(" · ", parts);
     }
-
-    private static string AirQuality(decimal eco2) => eco2 switch
-    {
-        < 800 => "ar bom",
-        < 1000 => "ar aceitável",
-        < 1500 => "convém ventilar",
-        _ => "ventilar agora"
-    };
 
     public async ValueTask DisposeAsync()
     {

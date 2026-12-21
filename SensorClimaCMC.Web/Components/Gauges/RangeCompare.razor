@@ -1,0 +1,80 @@
+@* Comparativo de faixas (dot plot): uma linha por sensor na mesma escala.
+   Barra = mínima → máxima no período; traço = média; ponto = leitura atual. Números sempre impressos ao lado. *@
+@if (_rows.Count == 0)
+{
+    <p class="muted">Sem leituras no período.</p>
+}
+else
+{
+    <div class="range">
+        <div class="range__row range__row--axis" aria-hidden="true">
+            <span></span>
+            <div class="range__scale">
+                @foreach (var tick in _ticks)
+                {
+                    <span class="range__tick" style="left: @Pct(tick)%">@Display.Number(tick, TickDecimals)</span>
+                }
+            </div>
+            <span></span>
+        </div>
+        @foreach (var row in _rows)
+        {
+            <div class="range__row" style="--c: var(--series-@row.Slot)">
+                <span class="range__name"><span class="legend__swatch" aria-hidden="true"></span>@row.Name</span>
+                <div class="range__track" aria-hidden="true">
+                    @foreach (var tick in _ticks)
+                    {
+                        <span class="range__grid" style="left: @Pct(tick)%"></span>
+                    }
+                    @if (row.Min is { } lo && row.Max is { } hi)
+                    {
+                        <span class="range__bar" style="left: @Pct(lo)%; width: @Svg.F(Math.Max(0.6, Frac(hi) - Frac(lo)))%"></span>
+                    }
+                    @if (row.Avg is { } avg)
+                    {
+                        <span class="range__avg" style="left: @Pct(avg)%"></span>
+                    }
+                    @if (row.Now is { } now)
+                    {
+                        <span class="range__now" style="left: @Pct(now)%"></span>
+                    }
+                </div>
+                <span class="range__nums">
+                    <span><small>agora</small> @Display.Number(row.Now, Decimals)</span>
+                    <span><small>mín</small> @Display.Number(row.Min, Decimals)</span>
+                    <span><small>méd</small> @Display.Number(row.Avg, Decimals)</span>
+                    <span><small>máx</small> @Display.Number(row.Max, Decimals)</span>
+                    <small>@Unit</small>
+                </span>
+            </div>
+        }
+    </div>
+    <p class="range__key">Barra: da mínima à máxima no período · traço: média · ponto: leitura atual.</p>
+}
+
+@code {
+    [Parameter] public IReadOnlyList<RangeRow> Rows { get; set; } = [];
+    [Parameter] public string Unit { get; set; } = string.Empty;
+    [Parameter] public int Decimals { get; set; } = 1;
+
+    private List<RangeRow> _rows = [];
+    private IReadOnlyList<decimal> _ticks = [];
+    private decimal _lo, _hi;
+    private int TickDecimals => _hi - _lo < 5 ? Math.Max(Decimals, 1) : 0;
+
+    protected override void OnParametersSet()
+    {
+        _rows = Rows.Where(r => r.Min is not null || r.Now is not null).ToList();
+        if (_rows.Count == 0) return;
+        var values = _rows.SelectMany(r => new[] { r.Min, r.Max, r.Now }).OfType<decimal>().ToList();
+        var min = values.Min();
+        var max = values.Max();
+        var pad = Math.Max((max - min) * 0.08m, 0.5m);
+        _ticks = GaugeMath.NiceTicks(min - pad, max + pad, 5);
+        _lo = Math.Min(_ticks[0], min - pad);
+        _hi = Math.Max(_ticks[^1], max + pad);
+    }
+
+    private double Frac(decimal v) => GaugeMath.Fraction(v, _lo, _hi) * 100;
+    private string Pct(decimal v) => Svg.F(Frac(v));
+}
