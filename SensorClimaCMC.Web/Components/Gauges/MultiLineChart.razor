@@ -1,0 +1,206 @@
+@using SensorClimaCMC.Contracts.Readings
+@inject Display Display
+@* Comparativo de várias séries no mesmo eixo (mesma grandeza/unidade). Legenda + rótulo direto no fim de cada
+   linha (valor em tinta de texto, ponto colorido = identidade). Passar o mouse numa coluna mostra todos os valores
+   daquele intervalo; a tabela em "Ver valores" é a alternativa acessível. *@
+<figure class="chart mchart">
+    @if (Series.Count > 1)
+    {
+        <ul class="legend">
+            @foreach (var s in Series)
+            {
+                <li><span class="legend__swatch" style="--c: var(--series-@s.Slot)" aria-hidden="true"></span>@s.Name</li>
+            }
+        </ul>
+    }
+    @if (_buckets.Count == 0)
+    {
+        <div class="chart__empty">Sem leituras no período.</div>
+    }
+    else
+    {
+        <svg viewBox="0 0 @W @Svg.F(Height)" role="img" aria-label="@AriaSummary">
+            @foreach (var tick in _yTicks)
+            {
+                var y = Y(tick);
+                <g>
+                    <line class="chart__grid" x1="@L" x2="@(W - Rgt)" y1="@Svg.F(y)" y2="@Svg.F(y)" />
+                    <text class="chart__axis" x="@(L - 8)" y="@Svg.F(y + 4)" text-anchor="end">@Display.Number(tick, TickDecimals)</text>
+                </g>
+            }
+            @foreach (var t in XTicks)
+            {
+                <g><text class="chart__axis" x="@Svg.F(X(t))" y="@Svg.F(Height - 6)" text-anchor="middle">@XLabel(t)</text></g>
+            }
+            @foreach (var s in Series)
+            {
+                <g class="mchart__series" style="--c: var(--series-@s.Slot)">
+                    @foreach (var run in Runs(s.Points))
+                    {
+                        if (run.Count == 1)
+                        {
+                            <circle class="mchart__dot" cx="@Svg.F(X(run[0].Bucket))" cy="@Svg.F(Y(run[0].Avg))" r="2.5" />
+                        }
+                        else
+                        {
+                            <polyline class="mchart__line" points="@LinePoints(run)" />
+                        }
+                    }
+                </g>
+            }
+            @foreach (var end in _ends)
+            {
+                <g style="--c: var(--series-@end.Slot)">
+                    @if (Math.Abs(end.LabelY - end.Y) > 2)
+                    {
+                        <line class="mchart__leader" x1="@Svg.F(end.X + 5)" y1="@Svg.F(end.Y)" x2="@Svg.F(end.X + 12)" y2="@Svg.F(end.LabelY)" />
+                    }
+                    <circle class="mchart__dot mchart__dot--end" cx="@Svg.F(end.X)" cy="@Svg.F(end.Y)" r="4.5" />
+                    <text class="chart__end" x="@Svg.F(end.X + 14)" y="@Svg.F(end.LabelY + 4)">@Display.Number(end.Value, Decimals)<tspan class="mchart__name" dx="6">@end.Name</tspan></text>
+                </g>
+            }
+            @foreach (var b in _buckets)
+            {
+                var w = Math.Max(2, BucketWidth);
+                <rect class="mchart__hit" x="@Svg.F(X(b) - w / 2)" y="@Top" width="@Svg.F(w)" height="@Svg.F(Height - Top - Bottom)">
+                    <title>@HoverText(b)</title>
+                </rect>
+            }
+        </svg>
+    }
+    @if (!string.IsNullOrEmpty(Caption))
+    {
+        <figcaption>@Caption</figcaption>
+    }
+    @if (_buckets.Count > 0)
+    {
+        <details class="points">
+            <summary>Ver valores (@_buckets.Count intervalos)</summary>
+            <div class="table-wrap">
+                <table class="table">
+                    <thead>
+                        <tr>
+                            <th scope="col">Início</th>
+                            @foreach (var s in Series)
+                            {
+                                <th scope="col" class="num">@s.ShortName (@Unit)</th>
+                            }
+                        </tr>
+                    </thead>
+                    <tbody>
+                        @foreach (var b in Enumerable.Reverse(_buckets))
+                        {
+                            <tr>
+                                <td>@Display.DateTimeShort(b)</td>
+                                @foreach (var s in Series)
+                                {
+                                    <td class="num">@Display.Number(ValueAt(s, b), Decimals)</td>
+                                }
+                            </tr>
+                        }
+                    </tbody>
+                </table>
+            </div>
+        </details>
+    }
+</figure>
+
+@code {
+    private const double W = 860, L = 52, Rgt = 200, Top = 14, Bottom = 30, LabelGap = 16;
+
+    private sealed record EndLabel(string Name, int Slot, double X, double Y, decimal Value)
+    {
+        public double LabelY { get; set; } = Y;
+    }
+
+    [Parameter] public IReadOnlyList<ChartSeries> Series { get; set; } = [];
+    [Parameter] public DateTime From { get; set; }
+    [Parameter] public DateTime To { get; set; }
+    [Parameter] public string Unit { get; set; } = string.Empty;
+    [Parameter] public int Decimals { get; set; } = 1;
+    [Parameter] public string Label { get; set; } = string.Empty;
+    [Parameter] public string? Caption { get; set; }
+    [Parameter] public double Height { get; set; } = 280;
+    /// <summary>Tamanho do intervalo; lacunas maiores que 2,5× quebram a linha (não inventa dados).</summary>
+    [Parameter] public int BucketSeconds { get; set; } = 60;
+
+    private List<DateTime> _buckets = [];
+    private Dictionary<(int Slot, DateTime Bucket), decimal> _lookup = new();
+    private IReadOnlyList<decimal> _yTicks = [];
+    private List<EndLabel> _ends = [];
+    private decimal _lo, _hi;
+
+    private int TickDecimals => _hi - _lo < 5 ? Math.Max(Decimals, 1) : 0;
+    private double BucketWidth => BucketSeconds / Math.Max(1, (To - From).TotalSeconds) * (W - L - Rgt);
+
+    protected override void OnParametersSet()
+    {
+        _buckets = Series.SelectMany(s => s.Points.Select(p => p.Bucket)).Distinct().Order().ToList();
+        _lookup = Series.SelectMany(s => s.Points.Select(p => (s.Slot, p.Bucket, p.Avg)))
+            .GroupBy(x => (x.Slot, x.Bucket)).ToDictionary(g => g.Key, g => g.First().Avg);
+        _ends = [];
+        if (_buckets.Count == 0) return;
+
+        var values = Series.SelectMany(s => s.Points.Select(p => p.Avg)).ToList();
+        var min = values.Min();
+        var max = values.Max();
+        var pad = Math.Max((max - min) * 0.1m, 0.5m);
+        _yTicks = GaugeMath.NiceTicks(min - pad, max + pad, 5);
+        _lo = Math.Min(_yTicks[0], min);
+        _hi = Math.Max(_yTicks[^1], max);
+        if (_hi <= _lo) _hi = _lo + 1;
+
+        // Rótulos diretos: no fim de cada linha, afastados verticalmente para não se sobreporem.
+        _ends = Series.Where(s => s.Points.Count > 0)
+            .Select(s => new EndLabel(s.ShortName, s.Slot, X(s.Points[^1].Bucket), Y(s.Points[^1].Avg), s.Points[^1].Avg))
+            .OrderBy(e => e.Y).ToList();
+        for (var i = 1; i < _ends.Count; i++)
+            if (_ends[i].LabelY - _ends[i - 1].LabelY < LabelGap) _ends[i].LabelY = _ends[i - 1].LabelY + LabelGap;
+        var overflow = _ends.Count == 0 ? 0 : _ends[^1].LabelY - (Height - Bottom);
+        if (overflow > 0) foreach (var e in _ends) e.LabelY = Math.Max(Top, e.LabelY - overflow);
+    }
+
+    private double X(DateTime t)
+    {
+        var span = Math.Max(1, (To - From).TotalSeconds);
+        return L + (t.ToUniversalTime() - From.ToUniversalTime()).TotalSeconds / span * (W - L - Rgt);
+    }
+
+    private double Y(decimal v) => Top + (1 - (double)((v - _lo) / (_hi - _lo))) * (Height - Top - Bottom);
+
+    private IEnumerable<DateTime> XTicks => Enumerable.Range(0, 5).Select(i => From + (To - From) * (i / 4.0));
+
+    private string XLabel(DateTime t) => (To - From).TotalHours > 24
+        ? Display.Local(t).ToString("dd/MM HH:mm", Display.Culture)
+        : Display.Local(t).ToString("HH:mm", Display.Culture);
+
+    private IEnumerable<List<SeriesPointDto>> Runs(IReadOnlyList<SeriesPointDto> points)
+    {
+        var gap = TimeSpan.FromSeconds(BucketSeconds * 2.5);
+        var run = new List<SeriesPointDto>();
+        foreach (var p in points)
+        {
+            if (run.Count > 0 && p.Bucket - run[^1].Bucket > gap)
+            {
+                yield return run;
+                run = [];
+            }
+            run.Add(p);
+        }
+        if (run.Count > 0) yield return run;
+    }
+
+    private string LinePoints(List<SeriesPointDto> run) => string.Join(' ', run.Select(p => $"{Svg.F(X(p.Bucket))},{Svg.F(Y(p.Avg))}"));
+
+    private decimal? ValueAt(ChartSeries s, DateTime bucket) => _lookup.TryGetValue((s.Slot, bucket), out var v) ? v : null;
+
+    private string HoverText(DateTime bucket)
+    {
+        var lines = Series.Select(s => $"{s.ShortName}: {Display.Number(ValueAt(s, bucket), Decimals)} {Unit}");
+        return $"{Display.DateTimeShort(bucket)}\n{string.Join('\n', lines)}";
+    }
+
+    private string AriaSummary => $"{Label}: " + string.Join("; ", Series.Where(s => s.Points.Count > 0).Select(s =>
+        $"{s.Name} de {Display.Number(s.Points.Min(p => p.Avg), Decimals)} a {Display.Number(s.Points.Max(p => p.Avg), Decimals)} {Unit}, " +
+        $"última {Display.Number(s.Points[^1].Avg, Decimals)} {Unit}")) + ".";
+}

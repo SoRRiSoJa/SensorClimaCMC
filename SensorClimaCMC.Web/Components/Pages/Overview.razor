@@ -1,0 +1,495 @@
+@page "/overview"
+@implements IAsyncDisposable
+@using System.Collections.Concurrent
+@using SensorClimaCMC.Contracts.Readings
+@using SensorClimaCMC.Contracts.Realtime
+@inject SensorClimaApiClient Api
+@inject RealtimeFeed Feed
+@inject Display Display
+@inject ILogger<Overview> Logger
+
+<PageTitle>Panorama · Sensor Clima</PageTitle>
+
+<div class="page-head">
+    <div>
+        <h1>Panorama</h1>
+        <p class="page-head__sub">
+            @if (_loaded)
+            {
+                <text>@_sensors.Count sensores · @LiveCount ao vivo · período de @RangeLabel · atualizado às @Display.Time(_now)</text>
+            }
+            else
+            {
+                <text>Carregando leituras…</text>
+            }
+        </p>
+    </div>
+    <div class="page-head__tools">
+        <div class="segmented" role="group" aria-label="Período">
+            @foreach (var r in Ranges)
+            {
+                <button class="segmented__btn" aria-pressed="@(r.Hours == _range.Hours ? "true" : "false")" @onclick="() => SetRangeAsync(r)">@r.Label</button>
+            }
+        </div>
+        <FeedStatus />
+    </div>
+</div>
+
+@if (_error is not null)
+{
+    <div class="notice notice--error" role="alert">
+        <p>Não foi possível falar com a API: @_error</p>
+        <button class="btn" @onclick="LoadAsync">Tentar de novo</button>
+    </div>
+}
+else if (!_loaded)
+{
+    <p class="muted" aria-busy="true">Carregando…</p>
+}
+else if (_sensors.Count == 0)
+{
+    <div class="notice">
+        <p>Nenhum sensor publicou leituras ainda.</p>
+        <p class="muted">Sem hardware, rode o simulador: <code>docker compose --profile simulator up -d simulator</code>.</p>
+    </div>
+}
+else
+{
+    @* ---------- Resumo em números ---------- *@
+    <section aria-label="Resumo">
+        <dl class="kpis">
+            @{
+                var temps = Current(1);
+                var tempRange = PeriodRange(TempSensors, 1);
+            }
+            <div class="kpi">
+                <dt>Temperatura agora</dt>
+                <dd>@Display.Number(temps.Count > 0 ? temps.Average() : null, 1)<small>°C</small></dd>
+                <p>@(temps.Count switch
+                   {
+                       0 => "sem leitura",
+                       1 => "1 sensor",
+                       _ => $"média de {temps.Count} sensores · diferem {Display.Number(temps.Max() - temps.Min(), 1)} °C"
+                   })</p>
+            </div>
+            <div class="kpi">
+                <dt>Temperatura no período</dt>
+                <dd>@Display.Number(tempRange.Min, 1)<small>a</small>@Display.Number(tempRange.Max, 1)<small>°C</small></dd>
+                <p>@(tempRange.Min is { } tlo && tempRange.Max is { } thi ? $"amplitude {Display.Number(thi - tlo, 1)} °C em {RangeLabel}" : "sem série no período")</p>
+            </div>
+            @{
+                var hums = Current(2);
+                var humRange = PeriodRange(TempSensors, 2);
+            }
+            <div class="kpi">
+                <dt>Umidade agora</dt>
+                <dd>@Display.Number(hums.Count > 0 ? hums.Average() : null, 0)<small>%</small></dd>
+                <p>@(humRange.Min is { } hlo && humRange.Max is { } hhi ? $"período: {Display.Number(hlo, 0)}–{Display.Number(hhi, 0)} %" : "sem série no período")</p>
+            </div>
+            @{
+                var pressure = Latest(3);
+                var pressureDelta = FirstDelta(3);
+            }
+            <div class="kpi">
+                <dt>Pressão</dt>
+                <dd>@Display.Number(pressure, 0)<small>hPa</small></dd>
+                <p>@PressureTrend(pressureDelta)</p>
+            </div>
+            @{
+                var eco2 = Latest(6);
+                var tvoc = Latest(7);
+            }
+            <div class="kpi">
+                <dt>Qualidade do ar</dt>
+                <dd>@Display.Number(eco2, 0)<small>ppm eCO2</small></dd>
+                <p>@(eco2 is { } co2 ? Display.AirQuality(co2) : "sem leitura")@(tvoc is { } tv ? $" · eTVOC {Display.Number(tv, 0)} ppb" : "")</p>
+            </div>
+            <div class="kpi">
+                <dt>Sensores ao vivo</dt>
+                <dd>@LiveCount<small>de @_sensors.Count</small></dd>
+                <p>@(_sensors.Count - LiveCount is var off && off > 0 ? $"{off} sem leitura há mais de {(int)Display.StaleAfter.TotalSeconds} s" : "todos publicando")</p>
+            </div>
+        </dl>
+    </section>
+
+    @* ---------- Comparativo de temperatura ---------- *@
+    <section class="panel" aria-labelledby="cmp-temp">
+        <div class="panel__head">
+            <h2 id="cmp-temp">Temperatura — comparação entre sensores</h2>
+            <p class="panel__lead">@TempHeadline()</p>
+        </div>
+        @if (TempSensors.Count == 0)
+        {
+            <p class="muted">Nenhum sensor de temperatura.</p>
+        }
+        else
+        {
+            <h3 class="panel__sub">Evolução (média por @BucketText(_range.BucketSeconds))</h3>
+            <MultiLineChart Series="SeriesFor(1)" From="_from" To="_to" Unit="°C" Decimals="1" Label="Temperatura por sensor"
+                            BucketSeconds="_range.BucketSeconds" Height="280" />
+            <h3 class="panel__sub panel__sub--gap">Faixa no período</h3>
+            <RangeCompare Rows="RangeRows(1)" Unit="°C" Decimals="1" />
+            @if (TempSensors.Count > 1)
+            {
+                var spread = SpreadSeries();
+                <h3 class="panel__sub panel__sub--gap">Diferença entre sensores</h3>
+                <p class="panel__note">@SpreadSummary(spread)</p>
+                <LineChart Points="spread" From="_from" To="_to" Unit="°C" Decimals="2" Label="Diferença entre o sensor mais quente e o mais frio"
+                           BucketSeconds="_range.BucketSeconds" Height="170"
+                           Caption="Maior menos menor temperatura média entre os sensores, em cada intervalo. Perto de zero = sensores concordam." />
+            }
+        }
+    </section>
+
+    @* ---------- Comparativo de umidade ---------- *@
+    @if (HumSensors.Count > 1)
+    {
+        <section class="panel" aria-labelledby="cmp-hum">
+            <div class="panel__head">
+                <h2 id="cmp-hum">Umidade — comparação entre sensores</h2>
+            </div>
+            <MultiLineChart Series="SeriesFor(2)" From="_from" To="_to" Unit="%" Decimals="1" Label="Umidade por sensor"
+                            BucketSeconds="_range.BucketSeconds" Height="240" />
+            <h3 class="panel__sub panel__sub--gap">Faixa no período</h3>
+            <RangeCompare Rows="RangeRows(2)" Unit="%" Decimals="1" />
+        </section>
+    }
+
+    @* ---------- Cartões compactos ---------- *@
+    <section aria-labelledby="cards-title">
+        <h2 class="section-title" id="cards-title">Sensores</h2>
+        <div class="minis">
+            @foreach (var sensor in Ordered)
+            {
+                var stale = IsStale(sensor);
+                <article class="mini @(stale ? "mini--stale" : "")" aria-labelledby="mini-@sensor.Id">
+                    <header class="mini__head">
+                        @if (_slots.TryGetValue(sensor.Id, out var slot))
+                        {
+                            <span class="legend__swatch" style="--c: var(--series-@slot)" aria-hidden="true"></span>
+                        }
+                        <h3 id="mini-@sensor.Id"><a href="sensors/@sensor.Id">@sensor.Model</a></h3>
+                        <span class="mini__place">@(sensor.Location ?? "sem local")</span>
+                    </header>
+                    <p class="fresh @(stale ? "fresh--stale" : sensor.LastAt is null ? "fresh--none" : "fresh--live") mini__fresh">
+                        @if (sensor.LastAt is { } at)
+                        {
+                            <text>@(stale ? "desatualizado · " : "")@Display.Age(at, _now)</text>
+                        }
+                        else
+                        {
+                            <text>sem leituras</text>
+                        }
+                    </p>
+                    <dl class="mini__rows">
+                        @foreach (var type in TypesFor(sensor))
+                        {
+                            var info = TypeInfo(type);
+                            var value = sensor.Values.TryGetValue(type, out var v) ? v.Value : (decimal?)null;
+                            var delta = Delta(sensor.Id, type);
+                            <div class="mini__row">
+                                <dt>@info.Name</dt>
+                                <dd>
+                                    <span class="mini__value">@Display.Number(value, info.Decimals)<small>@info.Unit</small></span>
+                                    <span class="mini__delta" title="Variação no período (@RangeLabel)">@DeltaText(delta, info.Decimals)</span>
+                                </dd>
+                                <div class="mini__spark">
+                                    <Sparkline Samples="Samples(sensor.Id, type)" Decimals="info.Decimals" Compact="true" />
+                                </div>
+                            </div>
+                        }
+                    </dl>
+                </article>
+            }
+        </div>
+        <p class="panel__note">Variação (▲/▼) = última média menos a primeira do período de @RangeLabel. As mini-séries usam a mesma janela.</p>
+    </section>
+}
+
+@code {
+    private sealed record RangeOption(string Label, int Hours, int BucketSeconds, int RefreshSeconds);
+
+    // ~180 intervalos por janela; buckets alinhados (date_bin) → mesmos instantes em todos os sensores.
+    private static readonly RangeOption[] Ranges =
+    [
+        new("1 h", 1, 20, 30),
+        new("6 h", 6, 120, 60),
+        new("24 h", 24, 480, 120),
+        new("7 dias", 168, 3600, 300)
+    ];
+
+    private sealed class SensorView
+    {
+        public required Guid Id { get; init; }
+        public required string Name { get; init; }
+        public required string Model { get; init; }
+        public string? Location { get; init; }
+        public DateTime? LastAt { get; set; }
+        public Dictionary<int, (decimal Value, DateTime At)> Values { get; } = new();
+        public string Label => Location is null ? Model : $"{Model} · {Location}";
+    }
+
+    private const int MaxSlots = 8;
+    private static readonly int[] Bme280Types = [1, 2, 3, 4];
+    private static readonly int[] Hdc1080Types = [1, 2];
+    private static readonly int[] Ccs811Types = [6, 7];
+
+    private RangeOption _range = Ranges[0];
+    private bool _loaded;
+    private string? _error;
+    private Dictionary<int, ReadingTypeDto> _types = new();
+    private Dictionary<Guid, SensorView> _sensors = new();
+    private Dictionary<Guid, int> _slots = new();
+    private IReadOnlyDictionary<(Guid SensorId, int Type), ReadingSeriesDto> _series = new Dictionary<(Guid, int), ReadingSeriesDto>();
+    private DateTime _from, _to, _seriesLoadedAt;
+    private DateTime _now = DateTime.UtcNow;
+    private PeriodicTimer? _timer;
+    private readonly CancellationTokenSource _cts = new();
+    private int _reloading;
+
+    private string RangeLabel => _range.Label;
+    private int LiveCount => _sensors.Values.Count(s => !IsStale(s));
+    private IEnumerable<SensorView> Ordered => _sensors.Values
+        .OrderBy(s => s.Location ?? "~").ThenBy(s => ModelOrder(s.Model)).ThenBy(s => s.Name);
+    private List<SensorView> TempSensors => Ordered.Where(s => TypesFor(s).Contains(1) && _slots.ContainsKey(s.Id)).ToList();
+    private List<SensorView> HumSensors => Ordered.Where(s => TypesFor(s).Contains(2) && _slots.ContainsKey(s.Id)).ToList();
+
+    protected override async Task OnInitializedAsync()
+    {
+        await LoadAsync();
+        Feed.ReadingReceived += OnReading;
+        _ = TickAsync();
+    }
+
+    private async Task LoadAsync()
+    {
+        try
+        {
+            _error = null;
+            var dashboard = await Api.GetDashboardAsync(_cts.Token);
+            if (dashboard is null) return;
+            _types = dashboard.ReadingTypes.ToDictionary(t => t.Id);
+            _sensors = dashboard.Sensors.ToDictionary(s => s.Id, s =>
+            {
+                var view = new SensorView { Id = s.Id, Name = s.Name, Model = s.Model, Location = s.Location, LastAt = s.LastReadingAt };
+                foreach (var v in s.Values) view.Values[v.Type] = (v.Value, v.RegisterDate);
+                return view;
+            });
+            // Cor fixa por sensor (ordem estável local → modelo → nome), a mesma em todos os gráficos da página.
+            _slots = Ordered.Where(s => TypesFor(s).Any(t => t is 1 or 2)).Take(MaxSlots)
+                .Select((s, i) => (s.Id, Slot: i + 1)).ToDictionary(x => x.Id, x => x.Slot);
+            _now = DateTime.UtcNow;
+            await LoadSeriesAsync();
+            _loaded = true;
+        }
+        catch (Exception ex) when (ex is HttpRequestException or TaskCanceledException or System.Text.Json.JsonException)
+        {
+            Logger.LogWarning(ex, "Falha ao carregar o panorama");
+            _error = ex.Message;
+        }
+    }
+
+    private async Task LoadSeriesAsync()
+    {
+        var to = DateTime.UtcNow;
+        var from = to.AddHours(-_range.Hours);
+        var bucket = _range.BucketSeconds;
+        var result = new ConcurrentDictionary<(Guid, int), ReadingSeriesDto>();
+        var keys = _sensors.Values.SelectMany(s => TypesFor(s).Select(t => (s.Id, Type: t))).ToList();
+        await Task.WhenAll(keys.Select(async k =>
+        {
+            try
+            {
+                if (await Api.GetSeriesAsync(k.Id, k.Type, from, to, bucket, _cts.Token) is { } series)
+                    result[(k.Id, k.Type)] = series;
+            }
+            catch (HttpRequestException ex) { Logger.LogDebug(ex, "Série indisponível para {Sensor}/{Type}", k.Id, k.Type); }
+        }));
+        _series = result;
+        _from = from;
+        _to = to;
+        _seriesLoadedAt = DateTime.UtcNow;
+    }
+
+    private async Task SetRangeAsync(RangeOption range)
+    {
+        _range = range;
+        try { await LoadSeriesAsync(); }
+        catch (TaskCanceledException) { }
+    }
+
+    private void OnReading(ReadingRegisteredEvent evt) => _ = InvokeAsync(async () =>
+    {
+        if (!_sensors.TryGetValue(evt.SensorId, out var sensor))
+        {
+            if (Interlocked.Exchange(ref _reloading, 1) == 0)
+            {
+                try { await LoadAsync(); } finally { Interlocked.Exchange(ref _reloading, 0); }
+                StateHasChanged();
+            }
+            return;
+        }
+        sensor.Values[evt.Type] = (evt.Value, evt.RegisterDate);
+        if (sensor.LastAt is null || evt.RegisterDate > sensor.LastAt) sensor.LastAt = evt.RegisterDate;
+    });
+
+    /// <summary>Re-renderiza a cada 5 s (valores do feed + idade) e recarrega as séries no ritmo da janela.</summary>
+    private async Task TickAsync()
+    {
+        _timer = new PeriodicTimer(TimeSpan.FromSeconds(5));
+        try
+        {
+            while (await _timer.WaitForNextTickAsync(_cts.Token))
+            {
+                await InvokeAsync(async () =>
+                {
+                    _now = DateTime.UtcNow;
+                    if (_loaded && _now - _seriesLoadedAt > TimeSpan.FromSeconds(_range.RefreshSeconds))
+                    {
+                        try { await LoadSeriesAsync(); }
+                        catch (TaskCanceledException) { }
+                    }
+                    StateHasChanged();
+                });
+            }
+        }
+        catch (OperationCanceledException) { }
+    }
+
+    // ---------- Dados derivados ----------
+
+    private IReadOnlyList<SeriesPointDto> Points(Guid sensorId, int type) =>
+        _series.TryGetValue((sensorId, type), out var s) ? s.Points : [];
+
+    private IReadOnlyList<SeriesSample> Samples(Guid sensorId, int type) =>
+        Points(sensorId, type).Select(p => new SeriesSample(p.Bucket, p.Avg)).ToList();
+
+    private decimal? Delta(Guid sensorId, int type)
+    {
+        var points = Points(sensorId, type);
+        return points.Count >= 2 ? points[^1].Avg - points[0].Avg : null;
+    }
+
+    private List<decimal> Current(int type) => _sensors.Values
+        .Where(s => !IsStale(s) && s.Values.ContainsKey(type)).Select(s => s.Values[type].Value).ToList();
+
+    private decimal? Latest(int type) => _sensors.Values.Where(s => s.Values.ContainsKey(type))
+        .Select(s => s.Values[type]).OrderByDescending(v => v.At).Select(v => (decimal?)v.Value).FirstOrDefault();
+
+    private decimal? FirstDelta(int type) => _sensors.Values.Select(s => Delta(s.Id, type)).FirstOrDefault(d => d is not null);
+
+    private (decimal? Min, decimal? Max) PeriodRange(IEnumerable<SensorView> sensors, int type)
+    {
+        var points = sensors.SelectMany(s => Points(s.Id, type)).ToList();
+        return points.Count == 0 ? (null, null) : (points.Min(p => p.Min), points.Max(p => p.Max));
+    }
+
+    private string ShortName(SensorView s, IReadOnlyList<SensorView> group) =>
+        group.Count(o => o.Model == s.Model) > 1 && s.Location is not null ? s.Label : s.Model;
+
+    private IReadOnlyList<ChartSeries> SeriesFor(int type)
+    {
+        var group = type == 1 ? TempSensors : HumSensors;
+        return group.Select(s => new ChartSeries(s.Label, ShortName(s, group), _slots[s.Id], Points(s.Id, type))).ToList();
+    }
+
+    private IReadOnlyList<RangeRow> RangeRows(int type)
+    {
+        var group = type == 1 ? TempSensors : HumSensors;
+        return group.Select(s =>
+        {
+            var points = Points(s.Id, type);
+            var count = points.Sum(p => p.Count);
+            decimal? now = s.Values.TryGetValue(type, out var v) ? v.Value : null;
+            return points.Count == 0
+                ? new RangeRow(s.Label, _slots[s.Id], null, null, null, now)
+                : new RangeRow(s.Label, _slots[s.Id], points.Min(p => p.Min),
+                    count > 0 ? points.Sum(p => p.Avg * p.Count) / count : points.Average(p => p.Avg),
+                    points.Max(p => p.Max), now);
+        }).ToList();
+    }
+
+    /// <summary>Por intervalo: maior média menos menor média entre os sensores de temperatura (só onde ≥ 2 têm dado).</summary>
+    private IReadOnlyList<SeriesPointDto> SpreadSeries() =>
+        TempSensors.SelectMany(s => Points(s.Id, 1))
+            .GroupBy(p => p.Bucket)
+            .Where(g => g.Count() >= 2)
+            .OrderBy(g => g.Key)
+            .Select(g =>
+            {
+                var spread = g.Max(p => p.Avg) - g.Min(p => p.Avg);
+                return new SeriesPointDto(g.Key, spread, spread, spread, g.Count());
+            }).ToList();
+
+    private string SpreadSummary(IReadOnlyList<SeriesPointDto> spread)
+    {
+        if (spread.Count == 0) return "Sem intervalos com leituras simultâneas.";
+        var peak = spread.MaxBy(p => p.Avg)!;
+        return $"Em média {Display.Number(spread.Average(p => p.Avg), 2)} °C; maior diferença {Display.Number(peak.Avg, 2)} °C às {Display.DateTimeShort(peak.Bucket)}.";
+    }
+
+    /// <summary>Resposta primeiro: quem está mais quente agora e por quanto.</summary>
+    private string TempHeadline()
+    {
+        var now = TempSensors.Where(s => !IsStale(s) && s.Values.ContainsKey(1))
+            .Select(s => (Sensor: s, Value: s.Values[1].Value)).OrderByDescending(x => x.Value).ToList();
+        if (now.Count == 0) return "Sem leituras recentes de temperatura.";
+        if (now.Count == 1) return $"{now[0].Sensor.Label}: {Display.Number(now[0].Value, 1)} °C.";
+        var hot = now[0];
+        var cold = now[^1];
+        var diff = hot.Value - cold.Value;
+        if (diff < 0.1m) return $"Os {now.Count} sensores concordam: {Display.Number(hot.Value, 1)} °C.";
+        return $"{hot.Sensor.Label} está {Display.Number(diff, 1)} °C acima de {cold.Sensor.Label} " +
+               $"({Display.Number(hot.Value, 1)} vs {Display.Number(cold.Value, 1)} °C).";
+    }
+
+    private string PressureTrend(decimal? delta) => delta switch
+    {
+        null => "sem série no período",
+        { } d when Math.Abs(d) < 0.5m => $"estável em {RangeLabel}",
+        { } d when d > 0 => $"subindo {Display.Number(d, 1)} hPa em {RangeLabel}",
+        { } d => $"caindo {Display.Number(-d, 1)} hPa em {RangeLabel}"
+    };
+
+    private static string DeltaText(decimal? delta, int decimals)
+    {
+        if (delta is not { } d) return "";
+        var rounded = Math.Round(d, decimals);
+        return rounded switch
+        {
+            0 => "= 0",
+            > 0 => $"▲ {Display.Number(rounded, decimals)}",
+            _ => $"▼ {Display.Number(-rounded, decimals)}"
+        };
+    }
+
+    private static string BucketText(int seconds) => seconds switch
+    {
+        < 60 => $"{seconds} s",
+        < 3600 => $"{seconds / 60} min",
+        _ => $"{seconds / 3600} h"
+    };
+
+    private bool IsStale(SensorView s) => s.LastAt is null || _now - s.LastAt.Value > Display.StaleAfter;
+
+    private IEnumerable<int> TypesFor(SensorView s) => s.Model switch
+    {
+        "BME280" => Bme280Types,
+        "HDC1080" => Hdc1080Types,
+        "CCS811" => Ccs811Types,
+        _ => s.Values.Keys.Order()
+    };
+
+    private static int ModelOrder(string model) => model switch { "BME280" => 0, "HDC1080" => 1, "CCS811" => 2, _ => 3 };
+
+    private ReadingTypeDto TypeInfo(int type) =>
+        _types.TryGetValue(type, out var t) ? t : new ReadingTypeDto(type, $"T{type}", $"Tipo {type}", "", 1, 0, 100, null, null);
+
+    public async ValueTask DisposeAsync()
+    {
+        Feed.ReadingReceived -= OnReading;
+        await _cts.CancelAsync();
+        _timer?.Dispose();
+        _cts.Dispose();
+    }
+}

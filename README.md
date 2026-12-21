@@ -35,6 +35,7 @@ sozinho, com termômetros, mostradores e gráficos de histórico.
 | | |
 |---|---|
 | **Painel ao vivo** | Um bloco por sensor: termômetro, mostradores de umidade, pressão, eCO2 e eTVOC, altitude e um mini-gráfico dos últimos 15 minutos. Os valores mudam assim que a leitura chega, sem recarregar a página. |
+| **Panorama** | Visão geral em uma tela: indicadores-resumo (temperatura média e amplitude, umidade, tendência da pressão, qualidade do ar, sensores ao vivo), comparação entre os sensores de temperatura e de umidade (linhas sobrepostas, faixa mín–méd–máx de cada sensor e a diferença entre eles ao longo do tempo) e cartões compactos de todos os sensores com variação no período. Janelas de 1 h, 6 h, 24 h ou 7 dias. |
 | **Estado de cada sensor** | Distingue *ao vivo*, *desatualizado* (sem leitura há mais de 30 s), *sem dados* e *API indisponível*, e mostra a hora da última leitura. |
 | **Resumo por ambiente** | Junta os sensores do mesmo local ("ESCRITORIO") numa frase: temperatura, umidade, pressão e qualidade do ar pelo eCO2 ("ar bom", "ar aceitável", "convém ventilar", "ventilar agora"). |
 | **Histórico** | Gráfico por grandeza em janelas de 1 h, 6 h, 24 h ou 7 dias, com mínima, média e máxima, e uma tabela filtrável e paginada de todas as leituras. |

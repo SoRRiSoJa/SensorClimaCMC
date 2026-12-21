@@ -8,7 +8,7 @@
     }
     else
     {
-        <svg viewBox="0 0 @W @H" role="img" aria-label="@AriaSummary">
+        <svg viewBox="0 0 @W @Svg.F(H)" role="img" aria-label="@AriaSummary">
             @foreach (var tick in YTicks)
             {
                 var y = Y(tick);
@@ -19,7 +19,7 @@
             }
             @foreach (var t in XTicks)
             {
-                <g><text class="chart__axis" x="@Svg.F(X(t))" y="@(H - 6)" text-anchor="middle">@XLabel(t)</text></g>
+                <g><text class="chart__axis" x="@Svg.F(X(t))" y="@Svg.F(H - 6)" text-anchor="middle">@XLabel(t)</text></g>
             }
             @foreach (var run in Runs)
             {
@@ -51,7 +51,7 @@
 </figure>
 
 @code {
-    private const double W = 860, H = 260, L = 56, Rgt = 96, Top = 14, Bottom = 30;
+    private const double W = 860, L = 56, Rgt = 96, Top = 14, Bottom = 30;
 
     [Parameter] public IReadOnlyList<SeriesPointDto> Points { get; set; } = [];
     [Parameter] public DateTime From { get; set; }
@@ -60,6 +60,8 @@
     [Parameter] public int Decimals { get; set; } = 1;
     [Parameter] public string? Caption { get; set; }
     [Parameter] public string Label { get; set; } = string.Empty;
+    [Parameter] public double Height { get; set; } = 260;
+    private double H => Height;
     /// <summary>Tamanho do intervalo; lacunas maiores que 2,5× quebram a linha (não inventa dados).</summary>
     [Parameter] public int BucketSeconds { get; set; } = 60;
 
