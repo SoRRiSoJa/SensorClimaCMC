@@ -28,7 +28,7 @@ public class IngestionPipelineTests(PostgresFixture db)
         await db.Services.GetRequiredService<DatabaseMigrator>().MigrateAsync(Ct);
         await db.Services.GetRequiredService<DatabaseMigrator>().MigrateAsync(Ct);
 
-        (await db.ScalarAsync<long>("""SELECT COUNT(*) FROM "__SchemaHistory" """)).ShouldBe(1);
+        (await db.ScalarAsync<long>("""SELECT COUNT(*) FROM "__SchemaHistory" """)).ShouldBe(2);
         (await db.ScalarAsync<long>("""SELECT COUNT(*) FROM "ReadingTypes" """)).ShouldBe(6);
     }
 
@@ -102,5 +102,21 @@ public class IngestionPipelineTests(PostgresFixture db)
         stats.Min.ShouldBe(20m);
         stats.Max.ShouldBe(25m);
         decimal.Round(stats.Avg!.Value, 2).ShouldBe(22.5m);
+    }
+
+    [Fact]
+    public async Task Ultima_mensagem_processada_continua_visivel_apos_remover_o_sensor()
+    {
+        var name = $"CCS811 - REMOVIDO{Random.Shared.Next(100_000)}";
+        await Receive(Guid.NewGuid().ToString(), "sensors.readings.6", $$"""{"Description":"{{name}}","Type":6,"Value":612}""");
+        await DrainInbox();
+
+        var sensorId = await db.InScopeAsync(async sp => (await sp.GetRequiredService<ISensorRepository>().GetByNameAsync(name, Ct))!.Id);
+        (await db.SendAsync(new DeleteSensorCommand(sensorId))).IsSuccess.ShouldBeTrue();
+
+        var stats = (await db.SendAsync(new SensorClimaCMC.Application.Features.Systems.GetMessagingStatsQuery())).Value;
+        var processedAt = await db.ScalarAsync<DateTime>("""SELECT MAX("ProcessedAt") FROM "InboxMessages" WHERE "Status" = 1""");
+        stats.LastProcessedAt.ShouldNotBeNull();
+        stats.LastProcessedAt!.Value.ShouldBe(processedAt, TimeSpan.FromMilliseconds(1));
     }
 }

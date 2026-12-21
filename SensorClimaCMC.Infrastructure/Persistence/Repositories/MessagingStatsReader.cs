@@ -20,6 +20,6 @@ internal sealed class MessagingStatsReader(DbSession session, IOptions<DatabaseO
                 COALESCE((SELECT c FROM o WHERE "Status" = 1), 0) AS "OutboxProcessed",
                 COALESCE((SELECT c FROM o WHERE "Status" = 2), 0) AS "OutboxDeadLetter",
                 (SELECT "ReceivedAt" FROM "InboxMessages" ORDER BY "Id" DESC LIMIT 1) AS "LastReceivedAt",
-                (SELECT MAX("LastReadingAt") FROM "Sensors") AS "LastProcessedAt"
+                (SELECT MAX("ProcessedAt") FROM "InboxMessages" WHERE "Status" = 1) AS "LastProcessedAt"
             """, null, ct);
 }
