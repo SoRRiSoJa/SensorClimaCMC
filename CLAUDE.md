@@ -95,7 +95,7 @@ SensorClimaCMC/
 ├── Dockerfile (único, parametrizado: PROJECT/RUNTIME) · docker-compose.yml · .env.example · .dockerignore
 ├── CLAUDE.md · README.md · DescricaoInicial.md
 ├── docs/            DOCUMENTACAO.md (arquitetura, API, fluxos) · INSTALACAO.md (dev, servidor, Rider)
-├── database/        Tabelas_novo.sql (script vigente) · legacy/Tabelas.sql (original) · migrations/ (futuras V0002__*.sql)
+├── database/        Tabelas_novo.sql (script vigente) · legacy/Tabelas.sql (original) · migrations/ (V0002__*.sql em diante)
 ├── infra/rabbitmq/  rabbitmq.conf · enabled_plugins · definitions.json (fila, exchange, bindings)
 ├── .run/            configurações de execução do Rider (API + Worker + Web)
 ├── SensorClimaCMC.Domain/          Entidades, enums, Result, regras (sem dependências externas)
