@@ -51,6 +51,7 @@ internal sealed class GetSensorSnapshotQueryHandler(ISensorRepository sensors, I
             sensor.Model.ToString(),
             sensor.Model == SensorModel.BME280 ? Bme280Data.FromReadings(latest).ToDto() : null,
             sensor.Model == SensorModel.HDC1080 ? Hdc1080Data.FromReadings(latest).ToDto() : null,
-            sensor.Model == SensorModel.CCS811 ? Ccs811Data.FromReadings(latest).ToDto() : null);
+            sensor.Model == SensorModel.CCS811 ? Ccs811Data.FromReadings(latest).ToDto() : null,
+            sensor.EffectiveRainMmPerTip is { } mm ? RainGaugeData.FromReadings(latest, mm).ToDto() : null);
     }
 }

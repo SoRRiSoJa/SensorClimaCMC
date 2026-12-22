@@ -38,6 +38,7 @@ sozinho, com termômetros, mostradores e gráficos de histórico.
 | **Panorama** | Visão geral em uma tela: indicadores-resumo (temperatura média e amplitude, umidade, tendência da pressão, qualidade do ar, sensores ao vivo), comparação entre os sensores de temperatura e de umidade (linhas sobrepostas, faixa mín–méd–máx de cada sensor e a diferença entre eles ao longo do tempo) e cartões compactos de todos os sensores com variação no período. Janelas de 1 h, 6 h, 24 h ou 7 dias. |
 | **Estado de cada sensor** | Distingue *ao vivo*, *desatualizado* (sem leitura há mais de 30 s), *sem dados* e *API indisponível*, e mostra a hora da última leitura. |
 | **Resumo por ambiente** | Junta os sensores do mesmo local ("ESCRITORIO") numa frase: temperatura, umidade, pressão e qualidade do ar pelo eCO2 ("ar bom", "ar aceitável", "convém ventilar", "ventilar agora"). |
+| **Pluviômetro** | Chuva hoje, na última hora e em 24 h, intensidade atual (mm/h, de fraca a muito forte) e barras por hora e por dia. O ESP32 envia o total de basculadas, então nenhuma chuva se perde se o Wi-Fi cair. A calibração (mm por basculada) é editável e vale para todo o histórico. Veja [docs/PLUVIOMETRO.md](docs/PLUVIOMETRO.md). |
 | **Histórico** | Gráfico por grandeza em janelas de 1 h, 6 h, 24 h ou 7 dias, com mínima, média e máxima, e uma tabela filtrável e paginada de todas as leituras. |
 | **Cadastro automático** | O sensor é criado na primeira leitura que chega; pelo painel dá para renomear, definir o local e desativar. |
 | **Nada se perde** | Se o banco cair, as leituras esperam na fila e são gravadas quando ele voltar. Leituras repetidas não são duplicadas, e mensagens inválidas ficam visíveis para reprocessar. |
@@ -54,6 +55,7 @@ sozinho, com termômetros, mostradores e gráficos de histórico.
 | 4 | Altitude (estimada pela pressão) | m | BME280 |
 | 6 | eCO2 (CO₂ equivalente) | ppm | CCS811 |
 | 7 | eTVOC (compostos orgânicos voláteis) | ppb | CCS811 |
+| 8 | Chuva (total de basculadas → mm na central) | mm | Pluviômetro de báscula |
 
 ---
 
@@ -273,6 +275,7 @@ SensorClimaCMC/
 | Documento | Conteúdo |
 |---|---|
 | [docs/INSTALACAO.md](docs/INSTALACAO.md) | Instalação detalhada: servidor, desenvolvimento, Rider, ESP32 e solução de problemas |
+| [docs/PLUVIOMETRO.md](docs/PLUVIOMETRO.md) | Pluviômetro: ligação ao ESP32, firmware, teste de bancada e calibração |
 | [docs/DOCUMENTACAO.md](docs/DOCUMENTACAO.md) | Arquitetura, contrato do firmware, confiabilidade da mensageria, banco de dados, API e configuração |
 | [CLAUDE.md](CLAUDE.md) | Plano de implementação e convenções do projeto |
 | [database/Tabelas_novo.sql](database/Tabelas_novo.sql) | Script do banco de dados |

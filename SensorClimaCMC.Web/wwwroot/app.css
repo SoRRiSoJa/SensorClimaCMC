@@ -301,6 +301,19 @@ h1:focus { outline: none; }
 .mini__spark .spark svg, .mini__spark .spark__empty { height: 22px; }
 .mini--stale .mini__value { opacity: .55; }
 
+/* ---------- Pluviômetro ---------- */
+.rain__lead { margin: 0 0 8px; font-size: 1.0625rem; font-variant-numeric: tabular-nums; }
+.rain__stats { margin-bottom: 4px; }
+.rain__charts { display: grid; grid-template-columns: repeat(auto-fit, minmax(340px, 1fr)); gap: 8px 28px; }
+.rbars__bar { fill: var(--accent); }
+.rbars__zero { fill: var(--muted); opacity: .45; }
+.rbars__base { stroke: var(--line); stroke-width: 1; }
+.rbars__hit { fill: var(--ink); opacity: 0; pointer-events: all; }
+.rbars__hit:hover { opacity: .06; }
+.rain__mini { display: block; width: 100%; height: 22px; }
+.calib { display: inline-flex; align-items: center; gap: 6px; }
+.table input.calib__input { min-width: 0; width: 7.5em; }
+
 @media (max-width: 560px) {
     .panel { padding: 14px; }
     .panel__grid { grid-template-columns: minmax(0, 1fr); }

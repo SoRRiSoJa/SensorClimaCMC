@@ -59,7 +59,7 @@ else
                 var stale = IsStale(sensor);
                 <article class="sensor @(stale ? "sensor--stale" : "")" aria-labelledby="sensor-@sensor.Id">
                     <header class="sensor__head">
-                        <h3 id="sensor-@sensor.Id">@sensor.Model</h3>
+                        <h3 id="sensor-@sensor.Id">@Display.ModelName(sensor.Model)</h3>
                         <span class="sensor__name">@sensor.Name</span>
                         <span class="fresh @(stale ? "fresh--stale" : sensor.LastAt is null ? "fresh--none" : "fresh--live")">
                             @if (sensor.LastAt is { } at)
@@ -73,6 +73,12 @@ else
                         </span>
                         <a class="sensor__link" href="sensors/@sensor.Id">Histórico</a>
                     </header>
+                    @if (sensor.Model == Display.RainGaugeModel)
+                    {
+                        <RainPanel SensorId="sensor.Id" />
+                    }
+                    else
+                    {
                     <div class="sensor__instruments">
                         @foreach (var type in TypesFor(sensor))
                         {
@@ -101,6 +107,7 @@ else
                             </div>
                         }
                     </div>
+                    }
                 </article>
             }
         </section>
@@ -221,17 +228,18 @@ else
         catch (OperationCanceledException) { }
     }
 
-    private bool IsStale(SensorView s) => s.LastAt is null || _now - s.LastAt.Value > Display.StaleAfter;
+    private bool IsStale(SensorView s) => s.LastAt is null || _now - s.LastAt.Value > Display.StaleAfterFor(s.Model);
 
     private IEnumerable<int> TypesFor(SensorView s) => s.Model switch
     {
         "BME280" => Bme280Types,
         "HDC1080" => Hdc1080Types,
         "CCS811" => Ccs811Types,
+        Display.RainGaugeModel => [], // contador: o RainPanel mostra a chuva em mm
         _ => s.Values.Keys.Order()
     };
 
-    private static int ModelOrder(string model) => model switch { "BME280" => 0, "HDC1080" => 1, "CCS811" => 2, _ => 3 };
+    private static int ModelOrder(string model) => model switch { "BME280" => 0, "HDC1080" => 1, "CCS811" => 2, Display.RainGaugeModel => 3, _ => 4 };
 
     private ReadingTypeDto TypeInfo(int type) =>
         _types.TryGetValue(type, out var t) ? t : new ReadingTypeDto(type, $"T{type}", $"Tipo {type}", "", 1, 0, 100, null, null);

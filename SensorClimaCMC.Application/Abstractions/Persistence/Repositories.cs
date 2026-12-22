@@ -26,6 +26,14 @@ public interface IReadingRepository
     Task<IReadOnlyList<LatestReadingRow>> GetLatestAsync(Guid? sensorId, bool activeOnly, CancellationToken ct = default);
     Task<IReadOnlyList<SeriesPointRow>> GetSeriesAsync(Guid sensorId, SensorReadingType type, DateTime from, DateTime to, int bucketSeconds, CancellationToken ct = default);
     Task<ReadingStatsRow> GetStatsAsync(Guid sensorId, SensorReadingType type, DateTime from, DateTime to, CancellationToken ct = default);
+
+    /// <summary>
+    /// Basculadas por intervalo (alinhado em <paramref name="origin"/>) a partir do contador acumulado (Type 8):
+    /// soma dos incrementos entre relatos consecutivos, usando o último relato anterior a <paramref name="from"/>
+    /// como base. Queda do contador = ESP32 zerado → conta o novo valor inteiro.
+    /// </summary>
+    Task<IReadOnlyList<RainBucketRow>> GetRainSeriesAsync(Guid sensorId, DateTime from, DateTime to, int bucketSeconds,
+        DateTime origin, CancellationToken ct = default);
 }
 
 public interface IReadingTypeRepository

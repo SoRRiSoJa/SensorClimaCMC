@@ -12,6 +12,9 @@ public sealed record ReadingRow(
 
 public sealed record SeriesPointRow(DateTime Bucket, decimal Avg, decimal Min, decimal Max, int Count);
 
+/// <summary>Chuva por intervalo: incremento do contador de basculadas, relatos recebidos e o último relato com basculada nova.</summary>
+public sealed record RainBucketRow(DateTime Bucket, int Tips, int Reports, DateTime LastReportAt, DateTime? LastTipAt);
+
 public sealed record ReadingStatsRow(long Count, decimal? Min, decimal? Max, decimal? Avg, decimal? Last, DateTime? LastAt);
 
 public sealed record MessagingStatsRow(

@@ -10,6 +10,8 @@
 //   BASE_TOPIC (sensors/readings) INTERVAL_MS (2000) LOCATION (ESCRITORIO)
 //   INVALID_EVERY (0 = nunca; N = envia uma mensagem inválida a cada N ciclos, para testar a Inbox)
 //   CYCLES (0 = infinito)
+//   RAIN (true) — pluviômetro "PLUVIOMETRO - {LOCATION}", Type 8: total acumulado de basculadas, publicado como o
+//   firmware (quando muda ou a cada RAIN_HEARTBEAT_CYCLES ciclos). RAIN_START_CHANCE (0.004 por ciclo) controla as pancadas.
 // =====================================================================================
 using System.Globalization;
 using System.Text.Json;
@@ -33,6 +35,8 @@ var clientOptions = new MqttClientOptionsBuilder()
     .Build();
 
 var model = new WeatherModel();
+var rain = new RainGaugeModel(settings.RainStartChance);
+var lastRainPublished = -1L;
 var cycle = 0;
 Console.WriteLine($"Simulador → mqtt://{settings.Host}:{settings.Port}/{settings.BaseTopic}/{{type}} a cada {settings.IntervalMs} ms");
 
@@ -69,13 +73,25 @@ while (!cts.IsCancellationRequested && (settings.Cycles == 0 || cycle < settings
             await Task.Delay(100, cts.Token); // o firmware espera 100 ms entre publicações
         }
 
+        if (settings.Rain)
+        {
+            var tips = rain.Next(TimeSpan.FromMilliseconds(settings.IntervalMs));
+            if (tips != lastRainPublished || cycle % settings.RainHeartbeatCycles == 0)
+            {
+                await PublishAsync($"{settings.BaseTopic}/8",
+                    $"{{\"Description\":{JsonSerializer.Serialize($"PLUVIOMETRO - {location}")},\"Type\":8,\"Value\":{tips}}}");
+                lastRainPublished = tips;
+            }
+        }
+
         if (settings.InvalidEvery > 0 && cycle % settings.InvalidEvery == 0)
         {
             await PublishAsync($"{settings.BaseTopic}/1", "{\"Description\":\"BME280 - " + location + "\",\"Type\":1,\"Value\":nan}");
             Console.WriteLine("⚠ mensagem inválida enviada (teste de rejeição)");
         }
 
-        Console.WriteLine($"#{cycle} {s.Temperature:F2}°C {s.Humidity:F1}% {s.PressurePa / 100:F1}hPa eCO2 {s.ECO2:F0}ppm eTVOC {s.ETVOC:F0}ppb");
+        Console.WriteLine($"#{cycle} {s.Temperature:F2}°C {s.Humidity:F1}% {s.PressurePa / 100:F1}hPa eCO2 {s.ECO2:F0}ppm eTVOC {s.ETVOC:F0}ppb" +
+                          (settings.Rain ? $" chuva {rain.IntensityMmPerHour:F1} mm/h ({rain.TotalTips} basculadas)" : ""));
         await Task.Delay(settings.IntervalMs, cts.Token);
     }
     catch (OperationCanceledException) when (cts.IsCancellationRequested)
@@ -103,7 +119,7 @@ async Task PublishAsync(string topic, string payload)
 }
 
 internal sealed record Settings(string Host, int Port, string User, string Password, string BaseTopic, int IntervalMs,
-    string Location, int InvalidEvery, int Cycles)
+    string Location, int InvalidEvery, int Cycles, bool Rain, double RainStartChance, int RainHeartbeatCycles)
 {
     public static Settings Load(string[] args)
     {
@@ -136,7 +152,10 @@ internal sealed record Settings(string Host, int Port, string User, string Passw
             Get("MQTT_HOST", "localhost"), GetInt("MQTT_PORT", 1883),
             Get("MQTT_USER", "admin"), password,
             Get("BASE_TOPIC", "sensors/readings").TrimEnd('/'), GetInt("INTERVAL_MS", 2000),
-            Get("LOCATION", "ESCRITORIO"), GetInt("INVALID_EVERY", 0), GetInt("CYCLES", 0));
+            Get("LOCATION", "ESCRITORIO"), GetInt("INVALID_EVERY", 0), GetInt("CYCLES", 0),
+            !string.Equals(Get("RAIN", "true"), "false", StringComparison.OrdinalIgnoreCase),
+            double.TryParse(Get("RAIN_START_CHANCE", ""), CultureInfo.InvariantCulture, out var chance) ? chance : 0.004,
+            Math.Max(1, GetInt("RAIN_HEARTBEAT_CYCLES", 30)));
     }
 }
 
@@ -159,4 +178,41 @@ internal sealed class WeatherModel
     }
 
     private static double Noise(double amplitude) => (Random.Shared.NextDouble() * 2 - 1) * amplitude;
+}
+
+/// <summary>
+/// Pluviômetro de báscula: pancadas de chuva aleatórias (intensidade em random walk) convertidas em basculadas de
+/// 0,25 mm. Começa num total "antigo" como o contador persistido em NVS do ESP32.
+/// </summary>
+internal sealed class RainGaugeModel(double startChance)
+{
+    private const double MmPerTip = 0.25;
+    private double _pending;
+    private TimeSpan _remaining;
+
+    public long TotalTips { get; private set; } = Random.Shared.Next(500, 5000);
+    public double IntensityMmPerHour { get; private set; }
+
+    public long Next(TimeSpan elapsed)
+    {
+        if (_remaining <= TimeSpan.Zero)
+        {
+            IntensityMmPerHour = 0;
+            if (Random.Shared.NextDouble() < startChance)
+            {
+                _remaining = TimeSpan.FromMinutes(Random.Shared.Next(4, 25));
+                IntensityMmPerHour = 2 + Random.Shared.NextDouble() * 20;
+            }
+        }
+        else
+        {
+            _remaining -= elapsed;
+            IntensityMmPerHour = Math.Clamp(IntensityMmPerHour + (Random.Shared.NextDouble() * 2 - 1) * 3, 0.5, 80);
+            _pending += IntensityMmPerHour * elapsed.TotalHours / MmPerTip;
+            var tips = (long)_pending;
+            _pending -= tips;
+            TotalTips += tips;
+        }
+        return TotalTips;
+    }
 }

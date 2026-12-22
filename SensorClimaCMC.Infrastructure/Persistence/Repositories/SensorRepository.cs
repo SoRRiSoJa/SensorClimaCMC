@@ -11,7 +11,7 @@ internal sealed class SensorRepository(DbSession session, IOptions<DatabaseOptio
 {
     private const string SelectColumns = """
         SELECT "Id", "Name", COALESCE("Model", 'Unknown') AS "Model", "Location", "DeviceId",
-               "IsActive", "CreatedAt", "UpdatedAt", "LastReadingAt"
+               "IsActive", "CreatedAt", "UpdatedAt", "LastReadingAt", "RainMmPerTip"
         FROM "Sensors"
         """;
 
@@ -32,13 +32,13 @@ internal sealed class SensorRepository(DbSession session, IOptions<DatabaseOptio
             new { name, exceptId = exceptId ?? Guid.Empty }, ct);
 
     private const string InsertSql = """
-        INSERT INTO "Sensors" ("Id", "Name", "Model", "Location", "DeviceId", "IsActive", "CreatedAt", "UpdatedAt", "LastReadingAt")
-        VALUES (@Id, @Name, @Model, @Location, @DeviceId, @IsActive, @CreatedAt, @UpdatedAt, @LastReadingAt)
+        INSERT INTO "Sensors" ("Id", "Name", "Model", "Location", "DeviceId", "IsActive", "CreatedAt", "UpdatedAt", "LastReadingAt", "RainMmPerTip")
+        VALUES (@Id, @Name, @Model, @Location, @DeviceId, @IsActive, @CreatedAt, @UpdatedAt, @LastReadingAt, @RainMmPerTip)
         """;
 
     private static object ToParameters(Sensor s) => new
     {
-        s.Id, s.Name, Model = s.Model.ToString(), s.Location, s.DeviceId, s.IsActive, s.CreatedAt, s.UpdatedAt, s.LastReadingAt
+        s.Id, s.Name, Model = s.Model.ToString(), s.Location, s.DeviceId, s.IsActive, s.CreatedAt, s.UpdatedAt, s.LastReadingAt, s.RainMmPerTip
     };
 
     public Task AddAsync(Sensor sensor, CancellationToken ct = default) => ExecuteAsync(InsertSql, ToParameters(sensor), ct);
@@ -54,7 +54,7 @@ internal sealed class SensorRepository(DbSession session, IOptions<DatabaseOptio
     public Task UpdateAsync(Sensor sensor, CancellationToken ct = default) => ExecuteAsync("""
         UPDATE "Sensors"
         SET "Name" = @Name, "Model" = @Model, "Location" = @Location, "DeviceId" = @DeviceId,
-            "IsActive" = @IsActive, "UpdatedAt" = @UpdatedAt
+            "IsActive" = @IsActive, "UpdatedAt" = @UpdatedAt, "RainMmPerTip" = @RainMmPerTip
         WHERE "Id" = @Id
         """, ToParameters(sensor), ct);
 

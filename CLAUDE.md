@@ -31,11 +31,15 @@ O payload não traz timestamp nem `device_id`: o horário é o da recepção no 
 | 4 | Altitude | m | BME280 |
 | 6 | eCO2 | ppm | CCS811 |
 | 7 | eTVOC | ppb | CCS811 |
+| 8 | Basculadas (total acumulado) | basculadas | Pluviômetro (`PLUVIOMETRO - <LOCAL>`) |
 
 O tipo 5 não é usado pelo firmware atual (reservado).
+Type 8 é um **contador acumulado** (NVS no ESP32, publicado quando muda e a cada 60 s): a chuva em mm é calculada na
+central (`/api/rain/series`) pela soma dos incrementos × `Sensors.RainMmPerTip` (padrão 0,25 mm; queda do contador = reinício).
+Detalhes de ligação e calibração: [`docs/PLUVIOMETRO.md`](docs/PLUVIOMETRO.md).
 
 Structs C → classes de entidade (`SensorClimaCMC.Domain/Entities/Firmware`):
-`BME280Data → Bme280Data`, `HDC1080Data → Hdc1080Data`, `CCS811Data → Ccs811Data`, `SensorReading → SensorReading`.
+`BME280Data → Bme280Data`, `HDC1080Data → Hdc1080Data`, `CCS811Data → Ccs811Data`, `RainGaugeData → RainGaugeData`, `SensorReading → SensorReading`.
 
 ---
 
@@ -137,7 +141,7 @@ Cópia mantida também em `~/dev/pgsql/Script_Sensors/Tabelas_novo.sql`.
 | GET | `/sensors` | Lista sensores (filtro `activeOnly`) |
 | GET | `/sensors/{id}` | Detalhe |
 | POST | `/sensors` | Cria sensor |
-| PUT | `/sensors/{id}` | Atualiza nome/local/ativo |
+| PUT | `/sensors/{id}` | Atualiza nome/local/ativo e calibração do pluviômetro (`rainMmPerTip`) |
 | DELETE | `/sensors/{id}` | Remove sensor (cascata nas leituras) |
 | GET | `/sensors/{id}/snapshot` | Última leitura no formato da struct do firmware (Bme280Data/Hdc1080Data/Ccs811Data) |
 | GET | `/readings` | Histórico paginado (`sensorId`, `type`, `from`, `to`, `page`, `pageSize`) |
@@ -145,6 +149,7 @@ Cópia mantida também em `~/dev/pgsql/Script_Sensors/Tabelas_novo.sql`.
 | GET | `/readings/series` | Série agregada (`sensorId`, `type`, `from`, `to`, `bucketSeconds`) avg/min/max |
 | GET | `/readings/stats` | Estatísticas (min/max/avg/count) no período |
 | GET | `/reading-types` | Catálogo de tipos (unidade, faixa, limites) |
+| GET | `/rain/series` | Chuva em mm por intervalo (`sensorId`, `from`, `to`, `bucketSeconds`, `origin`), total, intensidade 15 min |
 | GET | `/dashboard` | Tudo que o painel precisa em 1 chamada |
 | GET | `/system/messaging` | Contadores Inbox/Outbox por status |
 | GET | `/system/inbox/failed` | Mensagens com falha / dead-letter |
@@ -160,6 +165,7 @@ Swagger em `/swagger`.
 
 Blazor Web App, render mode Interactive Server. Consome somente a API (HttpClient tipado + SignalR client).
 - **Painel** (`/`): um bloco por sensor — termômetro SVG (temperatura), gauges radiais SVG (umidade, pressão, eCO2, eTVOC), altitude, sparkline dos últimos minutos, hora da última leitura e estado (ao vivo / desatualizado / sem dados).
+- **Pluviômetro**: `RainPanel` (componente que carrega os próprios dados de `/api/rain/series`) no Painel e no Panorama (compacto); `RainBars` (barras; traço na base = 0 mm reportado, vazio = sem relato); calibração editável em Sensores.
 - **Panorama** (`/overview`): KPIs resumidos; comparação entre sensores de temperatura/umidade (`MultiLineChart` com cor fixa por sensor `--series-N`, `RangeCompare` mín–méd–máx–atual, diferença maior−menor por intervalo); cartões compactos com variação ▲/▼ e mini-série; janela 1h/6h/24h/7d com buckets alinhados (`date_bin`).
 - **Sensor** (`/sensors/{id}`): gráfico de linha por tipo com janela (1h, 6h, 24h, 7d), min/méd/máx.
 - **Histórico** (`/readings`): tabela paginada com filtros.
@@ -208,6 +214,7 @@ sem neon/roxo/glow/badges decorativos; gráficos com rótulo direto e acessívei
 - Nunca rodar `rabbitmq-diagnostics`/`rabbitmqctl` como root no container (corrompe `.erlang.cookie`) → `docker exec -u rabbitmq`.
 - Dapper + records posicionais: colunas na ordem do construtor e com tipos exatos (`COUNT(*)::int`).
 - Razor: `<text>` direto num `@foreach` dentro de SVG é interpretado como tag Razor → envolver em `<g>`.
+- Firmware: `arduino-cli` vem dentro do Arduino IDE Flatpak (`/var/lib/flatpak/app/cc.arduino.IDE2/.../resources/arduino-cli`) → `compile --fqbn esp32:esp32:esp32 --build-path <tmp>` valida o sketch sem abrir a IDE.
 - Apps file-based (`dotnet run x.cs`) têm `PublishAot=true` por padrão: o cliente SignalR falha no binding por reflection → `#:property PublishAot=false`.
 
 ## 10. Comandos

@@ -1,0 +1,131 @@
+@using SensorClimaCMC.Contracts.Rain
+@inject Display Display
+@* Chuva por intervalo (barras a partir do zero). Intervalo com relato e 0 mm = traço na base; sem relato = nada
+   (zero ≠ sem dados). Maior barra rotulada; cada coluna tem dica com o valor; tabela opcional. *@
+<figure class="chart rbars">
+    @if (Points.Count == 0)
+    {
+        <div class="chart__empty">@EmptyText</div>
+    }
+    else
+    {
+        <svg viewBox="0 0 @Svg.F(W) @Svg.F(Height)" role="img" aria-label="@Aria">
+            @foreach (var tick in _ticks)
+            {
+                var y = Y(tick);
+                <g>
+                    <line class="chart__grid" x1="@L" x2="@Svg.F(W - R)" y1="@Svg.F(y)" y2="@Svg.F(y)" />
+                    <text class="chart__axis" x="@(L - 8)" y="@Svg.F(y + 4)" text-anchor="end">@Display.Number(tick, TickDecimals)</text>
+                </g>
+            }
+            @foreach (var t in XTicks)
+            {
+                <g><text class="chart__axis" x="@Svg.F(X(t))" y="@Svg.F(Height - 6)" text-anchor="middle">@XLabel(t)</text></g>
+            }
+            @foreach (var p in Points)
+            {
+                var x = X(p.Bucket) + Gap / 2;
+                var w = Math.Max(1, BucketWidth - Gap);
+                <g>
+                    @if (p.Mm > 0)
+                    {
+                        <path class="rbars__bar" d="@BarPath(x, Y(p.Mm), w)" />
+                    }
+                    else
+                    {
+                        <rect class="rbars__zero" x="@Svg.F(x)" y="@Svg.F(Base - 2)" width="@Svg.F(w)" height="2" />
+                    }
+                    <rect class="rbars__hit" x="@Svg.F(X(p.Bucket))" y="@Top" width="@Svg.F(Math.Max(2, BucketWidth))" height="@Svg.F(Base - Top)">
+                        <title>@BucketLabel(p.Bucket): @Display.Mm(p.Mm) mm (@p.Tips basculadas)</title>
+                    </rect>
+                </g>
+            }
+            @if (_peak is { Mm: > 0 } peak)
+            {
+                <g><text class="chart__end" x="@Svg.F(X(peak.Bucket) + BucketWidth / 2)" y="@Svg.F(Y(peak.Mm) - 6)" text-anchor="middle">@Display.Mm(peak.Mm)</text></g>
+            }
+            <line class="rbars__base" x1="@L" x2="@Svg.F(W - R)" y1="@Svg.F(Base)" y2="@Svg.F(Base)" />
+        </svg>
+    }
+    @if (!string.IsNullOrEmpty(Caption))
+    {
+        <figcaption>@Caption</figcaption>
+    }
+    @if (ShowTable && Points.Count > 0)
+    {
+        <details class="points">
+            <summary>Ver valores (@Points.Count intervalos)</summary>
+            <div class="table-wrap">
+                <table class="table">
+                    <thead><tr><th scope="col">Início</th><th scope="col" class="num">Chuva (mm)</th><th scope="col" class="num">Basculadas</th><th scope="col" class="num">Relatos</th></tr></thead>
+                    <tbody>
+                        @foreach (var p in Points.Reverse())
+                        {
+                            <tr><td>@BucketLabel(p.Bucket)</td><td class="num">@Display.Mm(p.Mm)</td><td class="num">@p.Tips</td><td class="num">@p.Reports</td></tr>
+                        }
+                    </tbody>
+                </table>
+            </div>
+        </details>
+    }
+</figure>
+
+@code {
+    private const double L = 44, R = 16, Top = 18, Bottom = 30, Gap = 2;
+
+    [Parameter] public IReadOnlyList<RainPointDto> Points { get; set; } = [];
+    [Parameter] public DateTime From { get; set; }
+    [Parameter] public DateTime To { get; set; }
+    [Parameter] public int BucketSeconds { get; set; } = 3600;
+    [Parameter] public double Height { get; set; } = 200;
+    /// <summary>Largura do viewBox: menor = texto maior quando o gráfico ocupa meia coluna.</summary>
+    [Parameter] public double Width { get; set; } = 560;
+    private double W => Width;
+    [Parameter] public string Label { get; set; } = "Chuva";
+    [Parameter] public string? Caption { get; set; }
+    [Parameter] public bool ShowTable { get; set; }
+    [Parameter] public string EmptyText { get; set; } = "O pluviômetro não reportou no período.";
+
+    private IReadOnlyList<decimal> _ticks = [];
+    private decimal _hi = 1;
+    private RainPointDto? _peak;
+
+    private double Base => Height - Bottom;
+    private double PlotW => W - L - R;
+    private double BucketWidth => BucketSeconds / Math.Max(1, (To - From).TotalSeconds) * PlotW;
+    private int TickDecimals => _hi < 2 ? 1 : 0;
+
+    protected override void OnParametersSet()
+    {
+        _peak = Points.Count == 0 ? null : Points.MaxBy(p => p.Mm);
+        // Escala mínima de 1 mm: dia seco não vira "montanha" de ruído
+        _ticks = GaugeMath.NiceTicks(0, Math.Max(1m, (_peak?.Mm ?? 0) * 1.15m), 4);
+        _hi = Math.Max(_ticks[^1], _peak?.Mm ?? 0);
+        if (_hi <= 0) _hi = 1;
+    }
+
+    private double X(DateTime t) => L + (t.ToUniversalTime() - From.ToUniversalTime()).TotalSeconds / Math.Max(1, (To - From).TotalSeconds) * PlotW;
+    private double Y(decimal v) => Base - (double)(v / _hi) * (Base - Top);
+
+    /// <summary>Barra ancorada na base com topo arredondado (raio ≤ 4 px).</summary>
+    private string BarPath(double x, double y, double w)
+    {
+        var r = Math.Min(4, Math.Min(w / 2, Base - y));
+        return $"M {Svg.F(x)} {Svg.F(Base)} V {Svg.F(y + r)} Q {Svg.F(x)} {Svg.F(y)} {Svg.F(x + r)} {Svg.F(y)} " +
+               $"H {Svg.F(x + w - r)} Q {Svg.F(x + w)} {Svg.F(y)} {Svg.F(x + w)} {Svg.F(y + r)} V {Svg.F(Base)} Z";
+    }
+
+    private IEnumerable<DateTime> XTicks => Enumerable.Range(0, 5).Select(i => From + (To - From) * (i / 4.0));
+
+    private string XLabel(DateTime t) => (To - From).TotalHours > 48
+        ? Display.Local(t).ToString("dd/MM", Display.Culture)
+        : Display.Local(t).ToString("HH:mm", Display.Culture);
+
+    private string BucketLabel(DateTime bucket) => BucketSeconds >= 86_400
+        ? Display.Local(bucket).ToString("dd/MM", Display.Culture)
+        : $"{Display.Local(bucket).ToString("dd/MM HH:mm", Display.Culture)}–{Display.Local(bucket.AddSeconds(BucketSeconds)).ToString("HH:mm", Display.Culture)}";
+
+    private string Aria => Points.Count == 0 ? $"{Label}: sem dados" :
+        $"{Label}: {Display.Mm(Points.Sum(p => p.Mm))} mm em {Points.Count} intervalos entre {Display.DateTimeShort(From)} e {Display.DateTimeShort(To)}; " +
+        $"maior intervalo {Display.Mm(_peak!.Mm)} mm às {BucketLabel(_peak.Bucket)}.";
+}

@@ -8,7 +8,8 @@
 <div class="page-head">
     <div>
         <h1>Sensores</h1>
-        <p class="page-head__sub">O Worker cadastra cada sensor na primeira leitura, pela descrição publicada pelo ESP32 (ex.: “BME280 - ESCRITORIO”). Sensores inativos saem do painel, mas continuam gravando leituras.</p>
+        <p class="page-head__sub">O Worker cadastra cada sensor na primeira leitura, pela descrição publicada pelo ESP32 (ex.: “BME280 - ESCRITORIO”). Sensores inativos saem do painel, mas continuam gravando leituras.
+            Pluviômetro: a calibração (mm de chuva por basculada) vale para todo o histórico — veja como medir em docs/PLUVIOMETRO.md.</p>
     </div>
 </div>
 
@@ -29,7 +30,7 @@ else
     <div class="table-wrap">
         <table class="table">
             <thead>
-                <tr><th scope="col">Nome (descrição no firmware)</th><th scope="col">Modelo</th><th scope="col">Local</th><th scope="col">Ativo</th><th scope="col">Última leitura</th><th scope="col"><span class="sr-only">Ações</span></th></tr>
+                <tr><th scope="col">Nome (descrição no firmware)</th><th scope="col">Modelo</th><th scope="col">Local</th><th scope="col">Ativo</th><th scope="col">Calibração</th><th scope="col">Última leitura</th><th scope="col"><span class="sr-only">Ações</span></th></tr>
             </thead>
             <tbody>
                 @foreach (var s in _sensors)
@@ -37,9 +38,23 @@ else
                     var draft = _drafts[s.Id];
                     <tr>
                         <td><input aria-label="Nome de @s.Name" @bind="draft.Name" maxlength="200" /></td>
-                        <td>@s.Model</td>
+                        <td>@Display.ModelName(s.Model)</td>
                         <td><input aria-label="Local de @s.Name" @bind="draft.Location" maxlength="100" /></td>
                         <td><input type="checkbox" aria-label="@s.Name ativo" @bind="draft.IsActive" /></td>
+                        <td>
+                            @if (s.RainMmPerTip is not null)
+                            {
+                                <label class="calib">
+                                    <input type="number" step="0.0001" min="0.01" max="10" inputmode="decimal" class="calib__input"
+                                           aria-label="mm de chuva por basculada de @s.Name" @bind="draft.RainMmPerTip" />
+                                    <span class="muted small">mm/basc.</span>
+                                </label>
+                            }
+                            else
+                            {
+                                <span class="muted">—</span>
+                            }
+                        </td>
                         <td>@(s.LastReadingAt is { } at ? Display.DateTimeShort(at) : "—")</td>
                         <td class="row-actions">
                             <button class="btn" disabled="@(!draft.IsDirty(s) || _saving == s.Id)" @onclick="() => SaveAsync(s)">
@@ -50,7 +65,7 @@ else
                     </tr>
                     @if (_rowMessages.TryGetValue(s.Id, out var message))
                     {
-                        <tr class="row-message"><td colspan="6" role="status">@message</td></tr>
+                        <tr class="row-message"><td colspan="7" role="status">@message</td></tr>
                     }
                 }
             </tbody>
@@ -64,8 +79,10 @@ else
         public string Name { get; set; } = string.Empty;
         public string? Location { get; set; }
         public bool IsActive { get; set; }
+        public decimal? RainMmPerTip { get; set; }
 
-        public bool IsDirty(SensorDto s) => Name != s.Name || (Location ?? "") != (s.Location ?? "") || IsActive != s.IsActive;
+        public bool IsDirty(SensorDto s) => Name != s.Name || (Location ?? "") != (s.Location ?? "") || IsActive != s.IsActive
+                                            || RainMmPerTip != s.RainMmPerTip;
     }
 
     private List<SensorDto>? _sensors;
@@ -79,7 +96,7 @@ else
         try
         {
             _sensors = (await Api.GetSensorsAsync()).ToList();
-            foreach (var s in _sensors) _drafts[s.Id] = new Draft { Name = s.Name, Location = s.Location, IsActive = s.IsActive };
+            foreach (var s in _sensors) _drafts[s.Id] = new Draft { Name = s.Name, Location = s.Location, IsActive = s.IsActive, RainMmPerTip = s.RainMmPerTip };
         }
         catch (HttpRequestException ex)
         {
@@ -95,7 +112,7 @@ else
         _rowMessages.Remove(sensor.Id);
         try
         {
-            var outcome = await Api.UpdateSensorAsync(sensor.Id, new UpdateSensorRequest(draft.Name, draft.Location, draft.IsActive));
+            var outcome = await Api.UpdateSensorAsync(sensor.Id, new UpdateSensorRequest(draft.Name, draft.Location, draft.IsActive, draft.RainMmPerTip));
             if (!outcome.Success)
             {
                 _rowMessages[sensor.Id] = outcome.Error ?? "Falha ao salvar.";

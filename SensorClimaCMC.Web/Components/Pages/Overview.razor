@@ -1,6 +1,7 @@
 @page "/overview"
 @implements IAsyncDisposable
 @using System.Collections.Concurrent
+@using SensorClimaCMC.Contracts.Rain
 @using SensorClimaCMC.Contracts.Readings
 @using SensorClimaCMC.Contracts.Realtime
 @inject SensorClimaApiClient Api
@@ -104,10 +105,20 @@ else
                 <dd>@Display.Number(eco2, 0)<small>ppm eCO2</small></dd>
                 <p>@(eco2 is { } co2 ? Display.AirQuality(co2) : "sem leitura")@(tvoc is { } tv ? $" · eTVOC {Display.Number(tv, 0)} ppb" : "")</p>
             </div>
+            @if (_rainToday.Count > 0)
+            {
+                var rainMm = _rainToday.Values.Average(r => r.TotalMm);
+                var rate = _rainToday.Values.Max(r => r.RateMmPerHour);
+                <div class="kpi">
+                    <dt>Chuva hoje</dt>
+                    <dd>@Display.Mm(rainMm)<small>mm</small></dd>
+                    <p>@(rate > 0 ? $"{Display.RainIntensity(rate)} · {Display.Number(rate, 1)} mm/h" : "sem chuva agora")@(_rainToday.Count > 1 ? $" · média de {_rainToday.Count} pluviômetros" : "")</p>
+                </div>
+            }
             <div class="kpi">
                 <dt>Sensores ao vivo</dt>
                 <dd>@LiveCount<small>de @_sensors.Count</small></dd>
-                <p>@(_sensors.Count - LiveCount is var off && off > 0 ? $"{off} sem leitura há mais de {(int)Display.StaleAfter.TotalSeconds} s" : "todos publicando")</p>
+                <p>@(_sensors.Count - LiveCount is var off && off > 0 ? $"{off} desatualizado(s)" : "todos publicando")</p>
             </div>
         </dl>
     </section>
@@ -168,7 +179,7 @@ else
                         {
                             <span class="legend__swatch" style="--c: var(--series-@slot)" aria-hidden="true"></span>
                         }
-                        <h3 id="mini-@sensor.Id"><a href="sensors/@sensor.Id">@sensor.Model</a></h3>
+                        <h3 id="mini-@sensor.Id"><a href="sensors/@sensor.Id">@Display.ModelName(sensor.Model)</a></h3>
                         <span class="mini__place">@(sensor.Location ?? "sem local")</span>
                     </header>
                     <p class="fresh @(stale ? "fresh--stale" : sensor.LastAt is null ? "fresh--none" : "fresh--live") mini__fresh">
@@ -181,6 +192,12 @@ else
                             <text>sem leituras</text>
                         }
                     </p>
+                    @if (sensor.Model == Display.RainGaugeModel)
+                    {
+                        <RainPanel SensorId="sensor.Id" Compact="true" />
+                    }
+                    else
+                    {
                     <dl class="mini__rows">
                         @foreach (var type in TypesFor(sensor))
                         {
@@ -199,6 +216,7 @@ else
                             </div>
                         }
                     </dl>
+                    }
                 </article>
             }
         </div>
@@ -240,6 +258,7 @@ else
     private Dictionary<int, ReadingTypeDto> _types = new();
     private Dictionary<Guid, SensorView> _sensors = new();
     private Dictionary<Guid, int> _slots = new();
+    private IReadOnlyDictionary<Guid, RainSeriesDto> _rainToday = new Dictionary<Guid, RainSeriesDto>();
     private IReadOnlyDictionary<(Guid SensorId, int Type), ReadingSeriesDto> _series = new Dictionary<(Guid, int), ReadingSeriesDto>();
     private DateTime _from, _to, _seriesLoadedAt;
     private DateTime _now = DateTime.UtcNow;
@@ -305,6 +324,18 @@ else
             }
             catch (HttpRequestException ex) { Logger.LogDebug(ex, "Série indisponível para {Sensor}/{Type}", k.Id, k.Type); }
         }));
+        // Chuva de hoje (desde a meia-noite local) de cada pluviômetro, para o indicador-resumo
+        var midnight = Display.LocalMidnightUtc(to);
+        var rain = new ConcurrentDictionary<Guid, RainSeriesDto>();
+        await Task.WhenAll(_sensors.Values.Where(s => s.Model == Display.RainGaugeModel).Select(async s =>
+        {
+            try
+            {
+                if (await Api.GetRainSeriesAsync(s.Id, midnight, to, 3600, midnight, _cts.Token) is { } r) rain[s.Id] = r;
+            }
+            catch (HttpRequestException ex) { Logger.LogDebug(ex, "Chuva indisponível para {Sensor}", s.Id); }
+        }));
+        _rainToday = rain;
         _series = result;
         _from = from;
         _to = to;
@@ -470,17 +501,18 @@ else
         _ => $"{seconds / 3600} h"
     };
 
-    private bool IsStale(SensorView s) => s.LastAt is null || _now - s.LastAt.Value > Display.StaleAfter;
+    private bool IsStale(SensorView s) => s.LastAt is null || _now - s.LastAt.Value > Display.StaleAfterFor(s.Model);
 
     private IEnumerable<int> TypesFor(SensorView s) => s.Model switch
     {
         "BME280" => Bme280Types,
         "HDC1080" => Hdc1080Types,
         "CCS811" => Ccs811Types,
+        Display.RainGaugeModel => [], // contador: chuva em mm vem de /api/rain
         _ => s.Values.Keys.Order()
     };
 
-    private static int ModelOrder(string model) => model switch { "BME280" => 0, "HDC1080" => 1, "CCS811" => 2, _ => 3 };
+    private static int ModelOrder(string model) => model switch { "BME280" => 0, "HDC1080" => 1, "CCS811" => 2, Display.RainGaugeModel => 3, _ => 4 };
 
     private ReadingTypeDto TypeInfo(int type) =>
         _types.TryGetValue(type, out var t) ? t : new ReadingTypeDto(type, $"T{type}", $"Tipo {type}", "", 1, 0, 100, null, null);

@@ -19,6 +19,9 @@ public static class ReadingValueNormalizer
         return Math.Round(value, 4, MidpointRounding.AwayFromZero);
     }
 
+    /// <summary>Contadores (basculadas) só aceitam inteiros: "123.00" vale, "12.5" é lixo.</summary>
+    public static bool IsCounter(SensorReadingType type) => type == SensorReadingType.RainTips;
+
     /// <summary>Faixa fisicamente plausível (limites dos sensores com folga) — fora dela é lixo.</summary>
     public static (decimal Min, decimal Max) PhysicalRange(SensorReadingType type) => type switch
     {
@@ -28,6 +31,7 @@ public static class ReadingValueNormalizer
         SensorReadingType.Altitude => (-1000m, 10000m),
         SensorReadingType.ECO2 => (0m, 65535m),
         SensorReadingType.ETVOC => (0m, 65535m),
+        SensorReadingType.RainTips => (0m, uint.MaxValue),
         _ => (decimal.MinValue, decimal.MaxValue)
     };
 }
