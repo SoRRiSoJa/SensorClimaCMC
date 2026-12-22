@@ -1,3 +1,4 @@
+using SensorClimaCMC.Application.Abstractions.External;
 using MediatR;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
@@ -26,6 +27,7 @@ public sealed class PostgresFixture : IAsyncLifetime
 
     public IServiceProvider Services { get; private set; } = null!;
     public IIntegrationEventPublisher Publisher { get; } = Substitute.For<IIntegrationEventPublisher>();
+    public IWeatherForecastProvider Forecast { get; } = Substitute.For<IWeatherForecastProvider>();
     public string ConnectionString => _container.GetConnectionString();
 
     public async ValueTask InitializeAsync()
@@ -45,6 +47,8 @@ public sealed class PostgresFixture : IAsyncLifetime
         services.AddApplication();
         services.AddInfrastructure(config);
         services.Replace(ServiceDescriptor.Singleton(Publisher));
+        // Aba Tempo: nada de rede nos testes (a previsão só é usada para a altitude da estação)
+        services.Replace(ServiceDescriptor.Singleton(Forecast));
         Services = services.BuildServiceProvider(new ServiceProviderOptions { ValidateScopes = true });
 
         await Services.MigrateDatabaseAsync();

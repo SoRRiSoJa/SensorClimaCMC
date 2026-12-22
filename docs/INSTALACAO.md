@@ -137,6 +137,13 @@ O que o compose resolve sozinho:
 - **api / worker / web**: sobem quando o banco está saudável e a topologia foi importada. `restart: unless-stopped`.
 - Os volumes nomeados `pgdata` e `rabbitmq-data` mantêm os dados entre atualizações.
 
+**Coordenadas da estação** (aba Tempo: previsão e centro do mapa de nuvens). O padrão é o centro de São Paulo. Ajuste no `.env`
+(`WEATHER_LATITUDE`, `WEATHER_LONGITUDE`, `WEATHER_LOCATION_NAME`, `WEATHER_ELEVATION_M`) e rode `docker compose up -d api`.
+Em desenvolvimento, use `dotnet user-secrets --id sensorclima-cmc set "Weather:Latitude" "<lat>"` (e `Longitude`).
+O repositório é público: não grave a sua localização em `appsettings.json`. Veja [TEMPO.md](TEMPO.md) §5.
+A API precisa de saída para `api.open-meteo.com` e `gibs.earthdata.nasa.gov`, e o navegador de quem abre o painel precisa de
+acesso a `gibs.earthdata.nasa.gov` (imagens do mapa).
+
 Atualizar: `./sensorclima.sh update`.
 Backup do banco: `docker compose exec postgres pg_dump -U sensorclima sensorclima > backup.sql`.
 
@@ -172,6 +179,8 @@ Os sensores aparecem sozinhos no painel na primeira leitura.
 | `rabbitmq-init` sai com erro | O usuário ou senha do `.env` difere do volume existente (o usuário padrão só é criado na 1ª subida). Corrija o `.env` ou recrie o volume `rabbitmq-data`. |
 | Painel mostra "indisponível" | A API está fora ou `Api__BaseUrl` está errado. Veja `docker compose logs api web`. |
 | Painel mostra "desatualizado" | Nenhuma leitura há mais de 30 s. Veja o ESP32, a fila em http://localhost:15672 e `docker compose logs worker`. |
+| Aba Tempo: "Previsão indisponível" ou mapa sem nuvens | A API ou o navegador não alcançam `api.open-meteo.com` / `gibs.earthdata.nasa.gov` (firewall, proxy, sem internet). As medições dos sensores continuam funcionando. Veja `docker compose logs api \| grep -i "open-meteo\|gibs"`. |
+| Aba Tempo: pressão ao nível do mar "—" | O sensor já envia pressão ao nível do mar (caso do simulador) ou `WEATHER_ELEVATION_M` está errado. Ver [TEMPO.md](TEMPO.md) §2. |
 | Mensagens em "Rejeitadas" na página Sistema | Payload inválido (ex.: `nan` de sensor com falha). Depois de corrigir a causa, use "Reprocessar". |
 
 ## 8. (Opcional) taste-skill para o Claude Code

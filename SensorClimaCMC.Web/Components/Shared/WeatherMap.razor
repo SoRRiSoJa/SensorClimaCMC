@@ -1,0 +1,196 @@
+@implements IAsyncDisposable
+@using SensorClimaCMC.Contracts.Weather
+@inject SensorClimaApiClient Api
+@inject IJSRuntime JS
+@inject Display Display
+@inject ILogger<WeatherMap> Logger
+@* Mapa de nuvens (NASA GIBS GOES-East GeoColor sobre base CARTO) com a estação marcada e os valores reais dos
+   sensores. Reprodução das últimas horas em quadros de 10 min (botão + controle deslizante). *@
+
+<section class="wxcard wxmap" aria-labelledby="wxmap-title">
+    <header class="wxcard__head">
+        <h2 id="wxmap-title">Nuvens agora</h2>
+        <p class="wxcard__meta" aria-live="polite">
+            @if (_frames.Count > 0)
+            {
+                <span>Satélite @Display.Local(_frames[_index]).ToString("dd/MM HH:mm", Display.Culture)</span>
+                <span class="muted"> · @Display.Age(_frames[_index], DateTime.UtcNow)</span>
+            }
+            else if (_config is not null)
+            {
+                <span class="muted">Imagem mais recente</span>
+            }
+        </p>
+    </header>
+
+    @if (_error is not null)
+    {
+        <p class="wxmap__error" role="status">Mapa indisponível: @_error</p>
+    }
+    <div class="wxmap__canvas" @ref="_element" aria-label="Mapa de nuvens por satélite centrado na estação" role="region"></div>
+
+    @if (_frames.Count > 1)
+    {
+        <div class="wxmap__controls">
+            <button type="button" class="btn wxmap__play" @onclick="TogglePlay" aria-pressed="@(_playing ? "true" : "false")">
+                @(_playing ? "❚❚ Pausar" : "▶ Animar")
+            </button>
+            <input type="range" class="wxmap__slider" min="0" max="@(_frames.Count - 1)" step="1" value="@_index"
+                   aria-label="Instante da imagem de satélite"
+                   aria-valuetext="@Display.Local(_frames[_index]).ToString("HH:mm", Display.Culture)"
+                   @oninput="OnSlide" />
+            <span class="wxmap__range muted">
+                @Display.Local(_frames[0]).ToString("HH:mm", Display.Culture)–@Display.Local(_frames[^1]).ToString("HH:mm", Display.Culture)
+            </span>
+        </div>
+    }
+    <p class="wxcard__note">
+        Nuvens: NASA GIBS / NOAA GOES-East (GeoColor, a cada 10 min, ~30–40 min de atraso). Marcador: seus sensores.
+    </p>
+</section>
+
+@code {
+    /// <summary>Texto do marcador da estação (ex.: "21,2 °C · 65 % · 1014 hPa").</summary>
+    [Parameter] public string? StationText { get; set; }
+
+    private ElementReference _element;
+    private IJSObjectReference? _module, _map;
+    private WeatherMapDto? _config;
+    private IReadOnlyList<DateTime> _frames = [];
+    private int _index;
+    private bool _playing;
+    private string? _error;
+    private string? _stationShown;
+    private readonly CancellationTokenSource _cts = new();
+    private PeriodicTimer? _playTimer, _refreshTimer;
+
+    protected override async Task OnAfterRenderAsync(bool firstRender)
+    {
+        if (firstRender)
+        {
+            try
+            {
+                _config = await Api.GetWeatherMapAsync(_cts.Token);
+                if (_config is null) return;
+                _module = await JS.InvokeAsync<IJSObjectReference>("import", _cts.Token, "./js/weatherMap.js");
+                _map = await _module.InvokeAsync<IJSObjectReference>("create", _cts.Token, _element, _config);
+                ApplyFrames(_config.Frames, keepLatest: true);
+                await ShowAsync();
+                _ = RefreshLoopAsync();
+                StateHasChanged();
+            }
+            catch (Exception ex) when (ex is HttpRequestException or JSException or System.Text.Json.JsonException)
+            {
+                Logger.LogWarning(ex, "Falha ao montar o mapa de nuvens");
+                _error = ex.Message;
+                StateHasChanged();
+            }
+            catch (Exception ex) when (ex is TaskCanceledException or JSDisconnectedException) { }
+        }
+
+        if (_map is not null && StationText is not null && StationText != _stationShown)
+        {
+            _stationShown = StationText;
+            try { await _map.InvokeVoidAsync("setStation", StationText); }
+            catch (JSDisconnectedException) { }
+        }
+    }
+
+    private void ApplyFrames(IReadOnlyList<DateTime> frames, bool keepLatest)
+    {
+        _frames = frames;
+        _index = frames.Count == 0 ? 0 : keepLatest ? frames.Count - 1 : Math.Min(_index, frames.Count - 1);
+    }
+
+    private async Task ShowAsync()
+    {
+        if (_map is null) return;
+        string? iso = _frames.Count == 0 ? null : _frames[_index].ToString("yyyy-MM-dd'T'HH:mm:ss'Z'", System.Globalization.CultureInfo.InvariantCulture);
+        try { await _map.InvokeVoidAsync("showFrame", _cts.Token, iso); }
+        catch (Exception ex) when (ex is JSDisconnectedException or TaskCanceledException) { }
+    }
+
+    private async Task OnSlide(ChangeEventArgs e)
+    {
+        if (!int.TryParse(e.Value?.ToString(), out var i) || i < 0 || i >= _frames.Count) return;
+        _playing = false;
+        _index = i;
+        await ShowAsync();
+    }
+
+    private void TogglePlay()
+    {
+        _playing = !_playing;
+        if (_playing) _ = PlayLoopAsync();
+    }
+
+    /// <summary>Avança um quadro a cada 0,8 s; no último, pausa 2 ciclos e recomeça.</summary>
+    private async Task PlayLoopAsync()
+    {
+        _playTimer?.Dispose();
+        _playTimer = new PeriodicTimer(TimeSpan.FromMilliseconds(800));
+        var hold = 0;
+        try
+        {
+            if (_index == _frames.Count - 1) _index = -1;
+            while (_playing && await _playTimer.WaitForNextTickAsync(_cts.Token))
+            {
+                if (_index == _frames.Count - 1 && hold++ < 2) continue;
+                hold = 0;
+                _index = (_index + 1) % _frames.Count;
+                await InvokeAsync(async () =>
+                {
+                    await ShowAsync();
+                    StateHasChanged();
+                });
+            }
+        }
+        catch (OperationCanceledException) { }
+    }
+
+    /// <summary>Novos quadros chegam a cada 10 min; quem está no mais recente acompanha.</summary>
+    private async Task RefreshLoopAsync()
+    {
+        _refreshTimer = new PeriodicTimer(TimeSpan.FromMinutes(5));
+        try
+        {
+            while (await _refreshTimer.WaitForNextTickAsync(_cts.Token))
+            {
+                try
+                {
+                    if (await Api.GetWeatherMapAsync(_cts.Token) is not { } fresh) continue;
+                    await InvokeAsync(async () =>
+                    {
+                        var atLatest = _frames.Count == 0 || _index == _frames.Count - 1;
+                        var current = _frames.Count > 0 ? _frames[Math.Max(0, _index)] : (DateTime?)null;
+                        ApplyFrames(fresh.Frames, atLatest);
+                        if (!atLatest && current is { } c && fresh.Frames.ToList().IndexOf(c) is >= 0 and var i) _index = i;
+                        if (!_playing) await ShowAsync();
+                        StateHasChanged();
+                    });
+                }
+                catch (HttpRequestException ex) { Logger.LogDebug(ex, "Falha ao atualizar os quadros de satélite"); }
+            }
+        }
+        catch (OperationCanceledException) { }
+    }
+
+    public async ValueTask DisposeAsync()
+    {
+        _playing = false;
+        await _cts.CancelAsync();
+        _playTimer?.Dispose();
+        _refreshTimer?.Dispose();
+        try
+        {
+            if (_map is not null)
+            {
+                await _map.InvokeVoidAsync("dispose");
+                await _map.DisposeAsync();
+            }
+            if (_module is not null) await _module.DisposeAsync();
+        }
+        catch (JSDisconnectedException) { }
+        _cts.Dispose();
+    }
+}

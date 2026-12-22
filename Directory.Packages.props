@@ -12,6 +12,9 @@
     <PackageVersion Include="Dapper" Version="2.1.100" />
     <PackageVersion Include="Npgsql" Version="11.0.0" />
     <PackageVersion Include="RabbitMQ.Client" Version="7.3.1" />
+    <PackageVersion Include="Refit.HttpClientFactory" Version="18.2.1" />
+    <PackageVersion Include="Microsoft.Extensions.Http.Resilience" Version="11.1.0" />
+    <PackageVersion Include="Microsoft.Extensions.Caching.Memory" Version="11.0.1" />
     <PackageVersion Include="Microsoft.Extensions.Options.ConfigurationExtensions" Version="11.0.1" />
     <PackageVersion Include="Microsoft.Extensions.Options.DataAnnotations" Version="11.0.1" />
     <!-- Hosts -->

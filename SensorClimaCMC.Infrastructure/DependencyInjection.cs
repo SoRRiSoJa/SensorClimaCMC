@@ -1,9 +1,15 @@
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Options;
 using Npgsql;
+using Refit;
+using SensorClimaCMC.Application.Abstractions.External;
 using SensorClimaCMC.Application.Abstractions.Messaging;
 using SensorClimaCMC.Application.Abstractions.Persistence;
 using SensorClimaCMC.Application.Options;
+using SensorClimaCMC.Infrastructure.External;
+using SensorClimaCMC.Infrastructure.External.Gibs;
+using SensorClimaCMC.Infrastructure.External.OpenMeteo;
 using SensorClimaCMC.Infrastructure.Messaging;
 using SensorClimaCMC.Infrastructure.Options;
 using SensorClimaCMC.Infrastructure.Persistence;
@@ -51,6 +57,18 @@ public static class DependencyInjection
         services.AddScoped<IMessagingStatsReader, MessagingStatsReader>();
 
         services.AddSingleton<DatabaseMigrator>();
+
+        // ---- Fontes externas da aba Tempo (Refit + resiliência padrão: retry, timeout, circuit breaker) ----
+        services.AddOptions<WeatherOptions>().BindConfiguration(WeatherOptions.SectionName).ValidateDataAnnotations().ValidateOnStart();
+        services.AddMemoryCache();
+        services.AddRefitGeneratedClient<IOpenMeteoApi>(ExternalJsonContext.Default)
+            .ConfigureHttpClient((sp, http) => http.BaseAddress = new Uri(sp.GetRequiredService<IOptions<WeatherOptions>>().Value.OpenMeteoBaseUrl))
+            .AddStandardResilienceHandler();
+        services.AddRefitGeneratedClient<IGibsApi>(ExternalJsonContext.Default)
+            .ConfigureHttpClient((sp, http) => http.BaseAddress = new Uri(sp.GetRequiredService<IOptions<WeatherOptions>>().Value.GibsBaseUrl))
+            .AddStandardResilienceHandler();
+        services.AddSingleton<IWeatherForecastProvider, OpenMeteoForecastProvider>();
+        services.AddSingleton<ISatelliteImageryProvider, GibsSatelliteProvider>();
 
         // ---- RabbitMQ ----
         services.AddSingleton<IRabbitMqConnectionProvider, RabbitMqConnectionProvider>();

@@ -340,3 +340,112 @@ h1:focus { outline: none; }
     display: none; left: 0; padding: .6rem 1.25rem .7rem; position: fixed; width: 100%; z-index: 1000;
 }
 #blazor-error-ui .dismiss { cursor: pointer; position: absolute; right: .75rem; top: .5rem; }
+
+/* =====================================================================================
+   Aba Tempo (/weather) — grade inspirada em painéis de estação: Agora + Temperaturas à esquerda,
+   mapa de nuvens à direita, quatro cartões na base (qualidade do ar no lugar do vento).
+   ===================================================================================== */
+.wx {
+    display: grid; gap: 12px;
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+    grid-template-areas:
+        "now   map  map  map"
+        "temps map  map  map"
+        "air   pres hum  rain";
+}
+.wxnow { grid-area: now; }
+.wxtemps { grid-area: temps; }
+.wxmap { grid-area: map; }
+.wx > .wxsmall:nth-of-type(4) { grid-area: air; }
+.wx > .wxsmall:nth-of-type(5) { grid-area: pres; }
+.wx > .wxsmall:nth-of-type(6) { grid-area: hum; }
+.wx > .wxsmall:nth-of-type(7) { grid-area: rain; }
+@media (max-width: 1100px) {
+    .wx { grid-template-columns: repeat(2, minmax(0, 1fr)); grid-template-areas: "now temps" "map map" "air pres" "hum rain"; }
+}
+@media (max-width: 640px) {
+    .wx { grid-template-columns: minmax(0, 1fr); grid-template-areas: "now" "temps" "map" "air" "pres" "hum" "rain"; }
+}
+
+.wxcard { background: var(--surface); border: 1px solid var(--line); border-radius: var(--radius); padding: 14px 16px 12px; min-width: 0; display: flex; flex-direction: column; }
+.wxcard__head { display: flex; justify-content: space-between; align-items: baseline; gap: 8px; }
+.wxcard__head h2 { margin: 0; font-size: 1rem; font-weight: 600; }
+.wxcard__meta { margin: 0; font-size: .8125rem; color: var(--muted); font-variant-numeric: tabular-nums; }
+.wxcard__note { margin: 8px 0 0; font-size: .75rem; color: var(--muted); line-height: 1.4; }
+.wxfoot { margin-top: 12px; max-width: 110ch; }
+
+/* Agora */
+.wxnow__main { display: flex; align-items: center; gap: 14px; margin: 8px 0 4px; }
+.wxnow__cond { margin: 0; font-size: 1rem; }
+.wxnow__temp { margin: 0; font-size: 2.75rem; font-weight: 620; letter-spacing: -.03em; line-height: 1.05; font-variant-numeric: tabular-nums; }
+.wxnow__temp small { font-size: 1.125rem; font-weight: 400; color: var(--muted); margin-left: 3px; letter-spacing: 0; }
+.wxnow__sub { margin: 2px 0 0; font-size: .875rem; color: var(--muted); display: flex; flex-wrap: wrap; gap: 0 12px; font-variant-numeric: tabular-nums; }
+.wxforecast { list-style: none; margin: 10px 0 0; padding: 8px 0 0; border-top: 1px solid var(--line); display: grid; gap: 2px; }
+.wxforecast__day { display: grid; grid-template-columns: 3.2em 30px 1fr auto; align-items: center; gap: 8px; font-variant-numeric: tabular-nums; font-size: .9375rem; }
+.wxforecast__name { text-transform: capitalize; }
+.wxforecast__temp { display: flex; gap: 8px; }
+.wxforecast__rain { font-size: .8125rem; color: var(--muted); min-width: 3.2em; text-align: right; }
+
+/* Temperaturas */
+.wxlist { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 6px 12px; margin: 8px 0 0; }
+.wxlist div { display: flex; flex-direction: column; }
+.wxlist dt { font-size: .8125rem; color: var(--muted); }
+.wxlist dd { margin: 0; font-size: 1.125rem; font-weight: 600; font-variant-numeric: tabular-nums; }
+.wxlist small { font-weight: 400; color: var(--muted); }
+
+/* Cartões da base */
+.wxbig { margin: 6px 0 0; font-size: 2rem; font-weight: 620; letter-spacing: -.02em; line-height: 1.1; font-variant-numeric: tabular-nums; }
+.wxbig small { font-size: .875rem; font-weight: 400; color: var(--muted); margin-left: 6px; letter-spacing: 0; }
+.wxsub { margin: 2px 0 0; font-size: .8125rem; color: var(--muted); display: flex; flex-wrap: wrap; gap: 0 12px; font-variant-numeric: tabular-nums; }
+.wxcard .chart { margin-top: 6px; }
+
+/* Gráfico dos cartões */
+.cchart__legend { list-style: none; display: flex; flex-wrap: wrap; gap: 2px 14px; margin: 8px 0 0; padding: 0; font-size: .8125rem; color: var(--muted); }
+.cchart__legend li { display: inline-flex; align-items: center; gap: 6px; }
+.cchart__swatch { width: 14px; height: 3px; border-radius: 2px; background: var(--accent); }
+.cchart__line { fill: none; stroke: var(--accent); stroke-width: 2; stroke-linejoin: round; stroke-linecap: round; }
+.cchart__dot { fill: var(--accent); }
+.cchart__marker { fill: var(--surface); stroke: var(--ink); stroke-width: 2; }
+.cchart__note { fill: var(--ink); font-size: 12px; font-family: var(--font); font-variant-numeric: tabular-nums; }
+.cchart__line--1 { stroke: var(--series-1); } .cchart__dot--1, .cchart__swatch--1 { fill: var(--series-1); background: var(--series-1); }
+.cchart__line--2 { stroke: var(--series-2); } .cchart__dot--2, .cchart__swatch--2 { fill: var(--series-2); background: var(--series-2); }
+.cchart__line--3 { stroke: var(--series-3); } .cchart__dot--3, .cchart__swatch--3 { fill: var(--series-3); background: var(--series-3); }
+
+/* Ícones do tempo */
+.wxicon { flex: none; overflow: visible; }
+.wxicon__sun circle { fill: var(--wx-sun); }
+.wxicon__sun line { stroke: var(--wx-sun); stroke-width: 3; stroke-linecap: round; }
+.wxicon__moon { fill: var(--wx-moon); }
+.wxicon__cloud { fill: var(--wx-cloud); stroke: var(--surface); stroke-width: 2; }
+.wxicon__cloud--dark { fill: var(--wx-cloud-dark); }
+.wxicon__rain line { stroke: var(--series-1); stroke-width: 3; stroke-linecap: round; }
+.wxicon__bolt { fill: var(--series-4); }
+.wxicon__snow circle { fill: var(--muted); }
+.wxicon__fog line { stroke: var(--muted); stroke-width: 3; stroke-linecap: round; }
+:root { --wx-sun: #f2a600; --wx-moon: #c9ced4; --wx-cloud: #c3cad1; --wx-cloud-dark: #8e98a2; }
+@media (prefers-color-scheme: dark) {
+    :root { --wx-sun: #e3a218; --wx-moon: #d6dbe0; --wx-cloud: #9aa4ae; --wx-cloud-dark: #6b7681; }
+}
+
+/* Mapa */
+.wxmap__canvas { flex: 1; min-height: 520px; margin-top: 8px; border-radius: 8px; overflow: hidden; background: var(--track); }
+@media (max-width: 1100px) { .wxmap__canvas { min-height: 420px; } }
+.wxmap__error { margin: 8px 0 0; color: var(--danger); font-size: .875rem; }
+.wxmap__controls { display: flex; align-items: center; gap: 12px; margin-top: 10px; }
+.wxmap__play { white-space: nowrap; min-width: 7.5em; }
+.wxmap__slider { flex: 1; accent-color: var(--accent); }
+.wxmap__range { font-size: .8125rem; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.wxmap__marker { background: none; border: 0; }
+.wxmap__marker::before {
+    content: ""; position: absolute; left: 0; top: 0; width: 14px; height: 14px; border-radius: 50%;
+    background: var(--accent); border: 2px solid var(--surface); box-sizing: border-box;
+}
+.wxmap__station {
+    position: absolute; left: 18px; top: -8px; white-space: nowrap;
+    background: var(--surface); color: var(--ink); border: 1px solid var(--line); border-radius: 6px;
+    padding: 3px 8px; font: 600 13px/1.35 var(--font); font-variant-numeric: tabular-nums;
+}
+.wxmap__station strong { display: block; font-size: 11px; font-weight: 500; color: var(--muted); }
+.leaflet-container { font-family: var(--font); background: var(--track); }
+.leaflet-container .leaflet-control-attribution { background: color-mix(in srgb, var(--surface) 85%, transparent); color: var(--muted); }
+.leaflet-container .leaflet-control-attribution a { color: var(--accent); }

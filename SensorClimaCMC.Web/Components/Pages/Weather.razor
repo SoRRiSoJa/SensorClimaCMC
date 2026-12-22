@@ -1,0 +1,425 @@
+@page "/weather"
+@implements IAsyncDisposable
+@using SensorClimaCMC.Contracts.Rain
+@using SensorClimaCMC.Contracts.Realtime
+@using SensorClimaCMC.Contracts.Sensors
+@using SensorClimaCMC.Contracts.Weather
+@inject SensorClimaApiClient Api
+@inject RealtimeFeed Feed
+@inject Display Display
+@inject ILogger<Weather> Logger
+@* Aba Tempo: estação meteorológica com os sensores COMBINADOS (média ponderada pela exatidão, sem discrepantes),
+   condição do céu e previsão da região (Open-Meteo) e mapa de nuvens por satélite (NASA GIBS). *@
+
+<PageTitle>Tempo · Sensor Clima</PageTitle>
+
+<div class="page-head">
+    <div>
+        <h1>Tempo</h1>
+        <p class="page-head__sub">
+            @if (_now is not null)
+            {
+                <text>@(_forecast?.LocationName ?? "Estação") · sensores combinados · atualizado às @Display.Time(_now.GeneratedAt)</text>
+            }
+            else
+            {
+                <text>Carregando a estação…</text>
+            }
+        </p>
+    </div>
+    <div class="page-head__tools">
+        <div class="segmented" role="group" aria-label="Período dos gráficos">
+            @foreach (var r in Ranges)
+            {
+                <button class="segmented__btn" aria-pressed="@(r == _range ? "true" : "false")" @onclick="() => SetRangeAsync(r)">@r.Label</button>
+            }
+        </div>
+        <FeedStatus />
+    </div>
+</div>
+
+@if (_error is not null)
+{
+    <div class="notice notice--error" role="alert">
+        <p>Não foi possível falar com a API: @_error</p>
+        <button class="btn" @onclick="LoadAllAsync">Tentar de novo</button>
+    </div>
+}
+
+<div class="wx">
+    @* ---------- Agora: condição + previsão ---------- *@
+    <section class="wxcard wxnow" aria-labelledby="wxnow-title">
+        <header class="wxcard__head">
+            <h2 id="wxnow-title">Agora</h2>
+            @if (_now?.LastReadingAt is { } at)
+            {
+                <p class="wxcard__meta">leitura @Display.Age(at, DateTime.UtcNow)</p>
+            }
+        </header>
+        <div class="wxnow__main">
+            <WeatherIcon Icon="@ConditionIcon" Size="76" />
+            <div>
+                <p class="wxnow__cond">@ConditionText</p>
+                <p class="wxnow__temp">@Display.Number(_now?.Temperature?.Value, 1)<small>°C</small></p>
+                <p class="wxnow__sub">
+                    @if (_now?.HeatIndex is { } hi)
+                    {
+                        <span>Sensação @Display.Number(hi, 1) °C</span>
+                    }
+                    @if (_forecast?.Current.Temperature is { } regional)
+                    {
+                        <span>Região @Display.Number(regional, 1) °C</span>
+                    }
+                </p>
+            </div>
+        </div>
+        @if (_forecast is not null)
+        {
+            <ol class="wxforecast" aria-label="Previsão para os próximos dias">
+                @foreach (var day in _forecast.Daily)
+                {
+                    <li class="wxforecast__day">
+                        <span class="wxforecast__name">@DayName(day.Date)</span>
+                        <WeatherIcon Icon="@day.Icon" Size="30" Title="@day.Condition" />
+                        <span class="wxforecast__temp">
+                            <strong>@Display.Number(day.TemperatureMax, 0)°</strong>
+                            <span class="muted">@Display.Number(day.TemperatureMin, 0)°</span>
+                        </span>
+                        <span class="wxforecast__rain" title="Probabilidade de chuva">@(day.PrecipitationProbability is { } p ? $"{p} %" : "—")</span>
+                    </li>
+                }
+            </ol>
+        }
+        <p class="wxcard__note">
+            @if (_forecastError)
+            {
+                <text>Previsão indisponível (Open-Meteo fora do ar).</text>
+            }
+            else if (_forecast is not null)
+            {
+                <text>Céu e previsão: Open-Meteo@(_forecast.Stale ? " (cópia em cache — fonte fora do ar)" : "") · temperatura: seus sensores.</text>
+            }
+        </p>
+    </section>
+
+    @* ---------- Temperaturas ---------- *@
+    <section class="wxcard wxtemps" aria-labelledby="wxtemps-title">
+        <header class="wxcard__head"><h2 id="wxtemps-title">Temperaturas</h2></header>
+        <dl class="wxlist">
+            <div><dt>Temperatura</dt><dd>@Display.Number(_now?.Temperature?.Value, 1) <small>°C</small></dd></div>
+            <div><dt>Sensação térmica</dt><dd>@Display.Number(_now?.HeatIndex, 1) <small>°C</small></dd></div>
+            <div><dt>Ponto de orvalho</dt><dd>@Display.Number(_now?.DewPoint, 1) <small>°C</small></dd></div>
+            <div><dt>Umidade absoluta</dt><dd>@Display.Number(_now?.AbsoluteHumidity, 1) <small>g/m³</small></dd></div>
+        </dl>
+        <CardChart Series="TempSeries" From="_from" To="_to" BucketSeconds="_range.BucketSeconds" Unit="°C" Decimals="1" MinSpan="2" Width="320"
+                   Label="@($"Temperatura e ponto de orvalho, {_range.Label}")" />
+        @FusionNote(_now?.Temperature)
+    </section>
+
+    <WeatherMap StationText="@StationText" />
+
+    @* ---------- Qualidade do ar (no lugar do vento) ---------- *@
+    <section class="wxcard wxsmall" aria-labelledby="wxair-title">
+        <header class="wxcard__head"><h2 id="wxair-title">Qualidade do ar</h2></header>
+        <p class="wxbig">@Display.Number(_now?.ECO2?.Value, 0)<small>ppm eCO2</small></p>
+        <p class="wxsub">
+            @if (_now?.ECO2 is { } eco2)
+            {
+                <span>@Display.AirQuality(eco2.Value)</span>
+            }
+            else
+            {
+                <span>Sem CCS811 ao vivo</span>
+            }
+            <span>eTVOC @Display.Number(_now?.ETVOC?.Value, 0) ppb</span>
+        </p>
+        <CardChart Series="Single(Q.ECO2, Q.ECO2Name)" From="_from" To="_to" BucketSeconds="_range.BucketSeconds" Unit="ppm" Decimals="0" MinSpan="100" Width="320"
+                   Label="@($"eCO2, {_range.Label}")" />
+    </section>
+
+    <section class="wxcard wxsmall" aria-labelledby="wxpres-title">
+        <header class="wxcard__head"><h2 id="wxpres-title">Pressão</h2></header>
+        <p class="wxbig">@Display.Number(_now?.Pressure?.Value, 1)<small>hPa</small></p>
+        <p class="wxsub">
+            <span>@PressureTrendText()</span>
+            <span>@(_now?.SeaLevelPressure is { } slp ? $"Nível do mar {Display.Number(slp, 1)} hPa" : "Nível do mar —")</span>
+        </p>
+        <CardChart Series="Single(Q.Pressure, Q.PressureName)" From="_from" To="_to" BucketSeconds="_range.BucketSeconds" Unit="hPa" Decimals="1" MinSpan="3" Width="320"
+                   Label="@($"Pressão da estação, {_range.Label}")" />
+    </section>
+
+    <section class="wxcard wxsmall" aria-labelledby="wxhum-title">
+        <header class="wxcard__head"><h2 id="wxhum-title">Umidade</h2></header>
+        <p class="wxbig">@Display.Number(_now?.Humidity?.Value, 0)<small>%</small></p>
+        <p class="wxsub">
+            <span>Orvalho @Display.Number(_now?.DewPoint, 1) °C</span>
+            <span>@Display.Number(_now?.AbsoluteHumidity, 1) g/m³</span>
+        </p>
+        <CardChart Series="Single(Q.Humidity, Q.HumidityName)" From="_from" To="_to" BucketSeconds="_range.BucketSeconds" Unit="%" Decimals="0" MinSpan="6" Width="320"
+                   Label="@($"Umidade relativa, {_range.Label}")" />
+        @FusionNote(_now?.Humidity)
+    </section>
+
+    <section class="wxcard wxsmall" aria-labelledby="wxrain-title">
+        <header class="wxcard__head"><h2 id="wxrain-title">Chuva</h2></header>
+        @if (_rainSensor is null)
+        {
+            <p class="wxbig">@Display.Mm(_forecast?.Daily.FirstOrDefault()?.PrecipitationSum)<small>mm previstos hoje</small></p>
+            <p class="wxsub"><span>Nenhum pluviômetro ativo — valor da previsão regional.</span></p>
+        }
+        else if (_rain is null)
+        {
+            <p class="muted small" aria-busy="true">Carregando chuva…</p>
+        }
+        else
+        {
+            <p class="wxbig">@Display.Mm(_rain.TotalMm)<small>mm hoje</small></p>
+            <p class="wxsub">
+                <span>Agora @Display.Number(_rain.RateMmPerHour, 1) mm/h · @Display.RainIntensity(_rain.RateMmPerHour)</span>
+                @if (_rain.LastTipAt is { } tip)
+                {
+                    <span>última basculada @Display.Age(tip, DateTime.UtcNow)</span>
+                }
+            </p>
+            <RainBars Points="_rain.Points" From="_midnight" To="_midnight.AddDays(1)" BucketSeconds="3600" Height="170" Width="320"
+                      Label="Chuva por hora hoje" EmptyText="O pluviômetro ainda não reportou hoje." />
+        }
+    </section>
+</div>
+
+<p class="panel__note wxfoot">
+    Temperatura, umidade e pressão combinam todos os sensores ativos da mesma grandeza: média ponderada pelo inverso da variância
+    (exatidão do datasheet — HDC1080 ±0,2 °C/±2 %, BME280 ±0,5 °C/±3 %), descartando discrepantes quando há 3 ou mais sensores.
+    Sensação térmica: índice de calor do NOAA; ponto de orvalho: Magnus. Detalhes em docs/TEMPO.md.
+</p>
+
+@code {
+    private sealed record RangeOption(string Label, int Hours, int BucketSeconds);
+
+    private static readonly RangeOption[] Ranges =
+    [
+        new("6 h", 6, 300),
+        new("24 h", 24, 600),
+        new("7 dias", 168, 3600)
+    ];
+
+    /// <summary>Códigos de grandeza da API (/api/weather/series) e rótulos.</summary>
+    private static class Q
+    {
+        public const string Temperature = "temperature", DewPoint = "dewpoint", Humidity = "humidity", Pressure = "pressure", ECO2 = "eco2";
+        public const string ECO2Name = "eCO2", PressureName = "Pressão", HumidityName = "Umidade";
+        public const string All = "temperature,dewpoint,humidity,pressure,eco2";
+    }
+
+    private RangeOption _range = Ranges[1];
+    private DateTime _from, _to, _midnight;
+    private WeatherNowDto? _now;
+    private WeatherForecastDto? _forecast;
+    private bool _forecastError;
+    private Dictionary<string, WeatherSeriesDto> _series = [];
+    private SensorDto? _rainSensor;
+    private RainSeriesDto? _rain;
+    private string? _error;
+    private DateTime _nowLoadedAt, _forecastLoadedAt;
+    private int _loadingNow;
+    private readonly CancellationTokenSource _cts = new();
+    private PeriodicTimer? _timer;
+
+    protected override async Task OnInitializedAsync()
+    {
+        await LoadAllAsync();
+        Feed.ReadingReceived += OnReading;
+        _ = TickAsync();
+    }
+
+    private async Task LoadAllAsync()
+    {
+        try
+        {
+            var sensors = Api.GetSensorsAsync(_cts.Token);
+            await Task.WhenAll(LoadNowAsync(), LoadSeriesAsync(), LoadForecastAsync());
+            _rainSensor = (await sensors).FirstOrDefault(s => s.IsActive && s.Model == Display.RainGaugeModel);
+            await LoadRainAsync();
+            _error = null;
+        }
+        catch (Exception ex) when (ex is HttpRequestException or System.Text.Json.JsonException)
+        {
+            Logger.LogWarning(ex, "Falha ao carregar a aba Tempo");
+            _error = ex.Message;
+        }
+        catch (TaskCanceledException) { }
+    }
+
+    private async Task LoadNowAsync()
+    {
+        if (Interlocked.Exchange(ref _loadingNow, 1) == 1) return;
+        try
+        {
+            _now = await Api.GetWeatherNowAsync(_cts.Token);
+            _nowLoadedAt = DateTime.UtcNow;
+        }
+        finally
+        {
+            Interlocked.Exchange(ref _loadingNow, 0);
+        }
+    }
+
+    private async Task LoadSeriesAsync()
+    {
+        _to = DateTime.UtcNow;
+        _from = _to.AddHours(-_range.Hours);
+        var list = await Api.GetWeatherSeriesAsync(Q.All, _from, _to, _range.BucketSeconds, _cts.Token);
+        _series = list.ToDictionary(s => s.Quantity);
+    }
+
+    /// <summary>Previsão: a API já guarda em cache; aqui basta pedir a cada 15 min.</summary>
+    private async Task LoadForecastAsync()
+    {
+        try
+        {
+            _forecast = await Api.GetWeatherForecastAsync(_cts.Token) ?? _forecast;
+            _forecastError = _forecast is null;
+            _forecastLoadedAt = DateTime.UtcNow;
+        }
+        catch (HttpRequestException ex)
+        {
+            Logger.LogWarning(ex, "Previsão indisponível");
+            _forecastError = true;
+        }
+    }
+
+    private async Task LoadRainAsync()
+    {
+        if (_rainSensor is null) return;
+        var now = DateTime.UtcNow;
+        _midnight = Display.LocalMidnightUtc(now);
+        _rain = await Api.GetRainSeriesAsync(_rainSensor.Id, _midnight, now, 3600, _midnight, _cts.Token);
+    }
+
+    private async Task SetRangeAsync(RangeOption range)
+    {
+        _range = range;
+        try { await LoadSeriesAsync(); }
+        catch (HttpRequestException ex) { _error = ex.Message; }
+    }
+
+    /// <summary>Leitura nova chegando pelo SignalR → recalcula o "agora" (no máximo a cada 5 s).</summary>
+    private void OnReading(ReadingRegisteredEvent evt)
+    {
+        if (DateTime.UtcNow - _nowLoadedAt < TimeSpan.FromSeconds(5)) return;
+        _nowLoadedAt = DateTime.UtcNow;
+        _ = InvokeAsync(async () =>
+        {
+            try
+            {
+                await LoadNowAsync();
+                if (evt.Type == 8) await LoadRainAsync();
+                StateHasChanged();
+            }
+            catch (Exception ex) when (ex is HttpRequestException or TaskCanceledException) { }
+        });
+    }
+
+    /// <summary>Gráficos e chuva a cada 60 s; previsão a cada 15 min.</summary>
+    private async Task TickAsync()
+    {
+        _timer = new PeriodicTimer(TimeSpan.FromSeconds(60));
+        try
+        {
+            while (await _timer.WaitForNextTickAsync(_cts.Token))
+            {
+                await InvokeAsync(async () =>
+                {
+                    try
+                    {
+                        await LoadSeriesAsync();
+                        await LoadRainAsync();
+                        if (DateTime.UtcNow - _forecastLoadedAt > TimeSpan.FromMinutes(15)) await LoadForecastAsync();
+                        _error = null;
+                    }
+                    catch (HttpRequestException ex) { _error = ex.Message; }
+                    StateHasChanged();
+                });
+            }
+        }
+        catch (OperationCanceledException) { }
+    }
+
+    // ---------- Apresentação ----------
+
+    private IReadOnlyList<WeatherPointDto> Points(string quantity) =>
+        _series.TryGetValue(quantity, out var s) ? s.Points : [];
+
+    private IReadOnlyList<CardChart.CardSeries> TempSeries =>
+    [
+        new("Temperatura", 1, Points(Q.Temperature)),
+        new("Ponto de orvalho", 2, Points(Q.DewPoint))
+    ];
+
+    private IReadOnlyList<CardChart.CardSeries> Single(string quantity, string name) => [new(name, 0, Points(quantity))];
+
+    private bool Raining => _rain is { RateMmPerHour: > 0 };
+
+    /// <summary>Pluviômetro manda: chovendo nele = chuva, mesmo que o modelo regional diga céu limpo.</summary>
+    private string ConditionIcon => Raining ? "rain" : _forecast?.Current.Icon ?? "cloudy";
+
+    private string ConditionText => Raining
+        ? $"{Capitalize(Display.RainIntensity(_rain!.RateMmPerHour))} agora"
+        : _forecast?.Current.Condition ?? (_forecastError ? "Condição indisponível" : "…");
+
+    private static string Capitalize(string text) => text.Length == 0 ? text : char.ToUpper(text[0], Display.Culture) + text[1..];
+
+    private string? StationText
+    {
+        get
+        {
+            if (_now is null) return null;
+            var parts = new List<string>();
+            if (_now.Temperature is { } t) parts.Add($"{Display.Number(t.Value, 1)} °C");
+            if (_now.Humidity is { } h) parts.Add($"{Display.Number(h.Value, 0)} %");
+            if (_now.Pressure is { } p) parts.Add($"{Display.Number(p.Value, 0)} hPa");
+            if (_rain is { TotalMm: > 0 } r) parts.Add($"{Display.Mm(r.TotalMm)} mm hoje");
+            return parts.Count == 0 ? "sem leituras ao vivo" : string.Join(" · ", parts);
+        }
+    }
+
+    /// <summary>Tendência barométrica em 3 h (convenção sinótica): estável abaixo de 1 hPa; rápida a partir de 3,5 hPa.</summary>
+    private string PressureTrendText()
+    {
+        if (_now?.PressureTrend3h is not { } d) return "Tendência 3 h —";
+        var abs = Math.Abs(d);
+        var word = abs < 1 ? "estável" : d > 0 ? (abs >= 3.5m ? "subindo rápido" : "subindo") : (abs >= 3.5m ? "caindo rápido" : "caindo");
+        var arrow = abs < 1 ? "→" : d > 0 ? "▲" : "▼";
+        return $"{arrow} {word} ({(d >= 0 ? "+" : "")}{Display.Number(d, 1)} hPa em 3 h)";
+    }
+
+    private string DayName(DateOnly date)
+    {
+        var today = DateOnly.FromDateTime(Display.Local(DateTime.UtcNow));
+        if (date == today) return "Hoje";
+        return date.ToDateTime(TimeOnly.MinValue).ToString("ddd", Display.Culture).TrimEnd('.');
+    }
+
+    /// <summary>De onde veio o valor combinado: peso de cada sensor (descartados marcados).</summary>
+    private RenderFragment FusionNote(FusedValueDto? value) => __builder =>
+    {
+        if (value is null || value.Sensors.Count == 0) return;
+        <p class="wxcard__note">
+            @(value.Sensors.Count == 1 ? "Sensor: " : $"Combinação de {value.Sensors.Count} sensores: ")
+            @string.Join(" · ", value.Sensors.OrderByDescending(s => s.Weight).Select(s =>
+                s.Excluded ? $"{s.SensorName} (descartado: {Display.Number(s.Value, 1)})" : $"{s.SensorName} {Math.Round(s.Weight * 100):0} %"))
+            @if (value.Sensors.Count > 1)
+            {
+                <text> · diferença @Display.Number(value.Spread, 1) @value.Unit</text>
+            }
+        </p>
+    };
+
+    public async ValueTask DisposeAsync()
+    {
+        Feed.ReadingReceived -= OnReading;
+        await _cts.CancelAsync();
+        _timer?.Dispose();
+        _cts.Dispose();
+    }
+}
