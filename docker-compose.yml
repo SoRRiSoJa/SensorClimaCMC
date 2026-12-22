@@ -98,6 +98,11 @@ services:
       <<: *app-env
       RabbitMq__ClientName: SensorClimaCMC.API
       Cors__AllowedOrigins__0: http://localhost:${WEB_PORT:-5090}
+      # Aba Tempo: local da estação (previsão Open-Meteo e mapa de nuvens NASA GIBS)
+      Weather__Latitude: ${WEATHER_LATITUDE:--23.5505}
+      Weather__Longitude: ${WEATHER_LONGITUDE:--46.6333}
+      Weather__LocationName: ${WEATHER_LOCATION_NAME:-Minha estação}
+      Weather__ElevationMeters: ${WEATHER_ELEVATION_M:-}
     ports:
       - "${API_PORT:-5080}:8080"
 

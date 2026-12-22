@@ -26,6 +26,16 @@ public static class DomainErrors
         public static readonly Error InvalidValue = Error.Validation("Reading.InvalidValue", "Valor da leitura inválido (NaN/Infinito ou não numérico).");
     }
 
+    public static class Weather
+    {
+        public static readonly Error ForecastUnavailable =
+            Error.Unavailable("Weather.ForecastUnavailable", "A previsão do tempo (Open-Meteo) está indisponível no momento.");
+        public static readonly Error SatelliteUnavailable =
+            Error.Unavailable("Weather.SatelliteUnavailable", "As imagens de satélite (NASA GIBS) estão indisponíveis no momento.");
+        public static Error QuantityNotSupported(string quantity) =>
+            Error.Validation("Weather.QuantityNotSupported", $"Grandeza '{quantity}' não suportada.");
+    }
+
     public static class Message
     {
         public static readonly Error EmptyPayload = Error.Validation("Message.EmptyPayload", "Payload vazio.");

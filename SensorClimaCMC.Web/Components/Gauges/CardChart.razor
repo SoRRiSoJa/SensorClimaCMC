@@ -1,0 +1,201 @@
+@using SensorClimaCMC.Contracts.Weather
+@inject Display Display
+@* Gráfico compacto dos cartões da aba Tempo: 1–3 linhas no MESMO eixo (mesma unidade), marcadores rotulados de
+   mínima e máxima na 1ª série, valor final rotulado, linha interrompida onde faltam dados, dica por coluna.
+   Cor: Slot 0 = acento; 1–8 = paleta categórica fixa (--series-N). Legenda só com 2+ séries. *@
+<figure class="chart cchart">
+    @if (Series.Count > 1)
+    {
+        <ul class="cchart__legend" aria-hidden="true">
+            @foreach (var s in Series)
+            {
+                <li><span class="cchart__swatch cchart__swatch--@s.Slot"></span>@s.Name</li>
+            }
+        </ul>
+    }
+    @if (_all.Count == 0)
+    {
+        <div class="chart__empty">@EmptyText</div>
+    }
+    else
+    {
+        <svg viewBox="0 0 @W @Height" role="img" aria-label="@Aria()">
+            @foreach (var tick in _ticks)
+            {
+                var y = Y(tick);
+                <g>
+                    <line class="chart__grid" x1="@L" x2="@(W - R)" y1="@Svg.F(y)" y2="@Svg.F(y)" />
+                    <text class="chart__axis" x="@(L - 6)" y="@Svg.F(y + 4)" text-anchor="end">@Display.Number(tick, TickDecimals)</text>
+                </g>
+            }
+            @foreach (var t in _xTicks)
+            {
+                <g><text class="chart__axis" x="@Svg.F(X(t))" y="@(Height - 5)" text-anchor="middle">@XLabel(t)</text></g>
+            }
+            @foreach (var s in Series)
+            {
+                <path class="cchart__line cchart__line--@s.Slot" d="@LinePath(s.Points)" />
+            }
+            @if (Series.Count > 0 && Series[0].Points.Count > 1 && MarkExtremes)
+            {
+                var pts = Series[0].Points;
+                var min = pts.MinBy(p => p.Value)!;
+                var max = pts.MaxBy(p => p.Value)!;
+                @Marker(max, $"máx {Display.Number(max.Value, Decimals)}", above: true)
+                @if (max.Value != min.Value)
+                {
+                    @Marker(min, $"mín {Display.Number(min.Value, Decimals)}", above: false)
+                }
+            }
+            @foreach (var s in Series.Where(s => s.Points.Count > 0))
+            {
+                var last = s.Points[^1];
+                <g>
+                    <circle class="cchart__dot cchart__dot--@s.Slot" cx="@Svg.F(X(last.Bucket))" cy="@Svg.F(Y(last.Value))" r="3.5" />
+                    <text class="chart__end" x="@Svg.F(X(last.Bucket) + 6)" y="@Svg.F(EndLabelY(s))">@Display.Number(last.Value, Decimals)</text>
+                </g>
+            }
+            @foreach (var col in _columns)
+            {
+                <rect class="rbars__hit" x="@Svg.F(col.X)" y="@T" width="@Svg.F(col.Width)" height="@(Height - B - T)">
+                    <title>@col.Title</title>
+                </rect>
+            }
+        </svg>
+    }
+</figure>
+
+@code {
+    /// <summary>Série do cartão. <paramref name="Slot"/>: 0 = acento; 1–8 = paleta categórica.</summary>
+    public sealed record CardSeries(string Name, int Slot, IReadOnlyList<WeatherPointDto> Points);
+
+    [Parameter, EditorRequired] public IReadOnlyList<CardSeries> Series { get; set; } = [];
+    [Parameter, EditorRequired] public DateTime From { get; set; }
+    [Parameter, EditorRequired] public DateTime To { get; set; }
+    [Parameter] public int BucketSeconds { get; set; } = 600;
+    [Parameter] public string Unit { get; set; } = "";
+    [Parameter] public int Decimals { get; set; } = 1;
+    [Parameter] public string Label { get; set; } = "";
+    [Parameter] public int Height { get; set; } = 170;
+    /// <summary>Largura do viewBox: use perto da largura real do cartão para o texto não encolher.</summary>
+    [Parameter] public int Width { get; set; } = 420;
+    [Parameter] public bool MarkExtremes { get; set; } = true;
+    /// <summary>Amplitude mínima do eixo Y (evita exagerar variações minúsculas, ex.: 0,3 hPa).</summary>
+    [Parameter] public decimal MinSpan { get; set; } = 1;
+    [Parameter] public string EmptyText { get; set; } = "Sem dados no período.";
+
+    private const int L = 40, T = 20, B = 22;
+    private int W => Width;
+    /// <summary>Margem direita = largura estimada do maior rótulo final (≈ 7,2 px por caractere a 13 px).</summary>
+    private int R = 46;
+
+    private List<WeatherPointDto> _all = [];
+    private IReadOnlyList<decimal> _ticks = [];
+    private List<DateTime> _xTicks = [];
+    private List<(double X, double Width, string Title)> _columns = [];
+    private decimal _min, _max;
+    private int TickDecimals => _ticks.Count > 1 && Math.Abs(_ticks[1] - _ticks[0]) < 1 ? 1 : 0;
+
+    protected override void OnParametersSet()
+    {
+        _all = Series.SelectMany(s => s.Points).ToList();
+        if (_all.Count == 0) return;
+
+        var lo = _all.Min(p => p.Value);
+        var hi = _all.Max(p => p.Value);
+        if (hi - lo < MinSpan)
+        {
+            var mid = (hi + lo) / 2;
+            (lo, hi) = (mid - MinSpan / 2, mid + MinSpan / 2);
+        }
+        R = 12 + (int)Math.Ceiling(7.2 * Series.Where(s => s.Points.Count > 0)
+            .Select(s => Display.Number(s.Points[^1].Value, Decimals).Length).DefaultIfEmpty(3).Max());
+        _ticks = GaugeMath.NiceTicks(lo, hi, 4);
+        _min = Math.Min(lo, _ticks[0]);
+        _max = Math.Max(hi, _ticks[^1]);
+        _xTicks = TimeTicks();
+        _columns = Columns();
+    }
+
+    private double X(DateTime t) =>
+        L + (W - L - R) * Math.Clamp((t - From).TotalSeconds / Math.Max(1, (To - From).TotalSeconds), 0, 1);
+
+    private double Y(decimal v) =>
+        T + (Height - T - B) * (1 - (double)((v - _min) / (_max == _min ? 1 : _max - _min)));
+
+    /// <summary>Linha com quebra onde falta mais de 2,5 intervalos (sem inventar dados).</summary>
+    private string LinePath(IReadOnlyList<WeatherPointDto> points)
+    {
+        var sb = new System.Text.StringBuilder();
+        DateTime? prev = null;
+        foreach (var p in points)
+        {
+            var gap = prev is { } pr && (p.Bucket - pr).TotalSeconds > BucketSeconds * 2.5;
+            sb.Append(prev is null || gap ? 'M' : 'L').Append(Svg.F(X(p.Bucket))).Append(',').Append(Svg.F(Y(p.Value))).Append(' ');
+            prev = p.Bucket;
+        }
+        return sb.ToString();
+    }
+
+    private RenderFragment Marker(WeatherPointDto p, string text, bool above) => __builder =>
+    {
+        var x = X(p.Bucket);
+        var y = Y(p.Value);
+        var anchor = x < L + 40 ? "start" : x > W - R - 40 ? "end" : "middle";
+        var ty = above ? Math.Max(T - 6, y - 9) : Math.Min(Height - B - 4, y + 17);
+        <g>
+            <circle class="cchart__marker" cx="@Svg.F(x)" cy="@Svg.F(y)" r="4" />
+            <text class="cchart__note" x="@Svg.F(x)" y="@Svg.F(ty)" text-anchor="@anchor">@text</text>
+        </g>
+    };
+
+    /// <summary>Afasta os rótulos finais quando as séries terminam perto uma da outra.</summary>
+    private double EndLabelY(CardSeries s)
+    {
+        var y = Y(s.Points[^1].Value) + 4;
+        var others = Series.Where(o => o != s && o.Points.Count > 0).Select(o => Y(o.Points[^1].Value) + 4).ToList();
+        if (others.Count == 1 && Math.Abs(others[0] - y) < 13)
+            y = y <= others[0] ? others[0] - 13 : others[0] + 13;
+        return Math.Clamp(y, T, Height - B);
+    }
+
+    private List<DateTime> TimeTicks()
+    {
+        var span = To - From;
+        var step = span.TotalHours switch { <= 8 => TimeSpan.FromHours(2), <= 30 => TimeSpan.FromHours(6), <= 100 => TimeSpan.FromDays(1), _ => TimeSpan.FromDays(2) };
+        var local = Display.Local(From);
+        var start = step >= TimeSpan.FromDays(1) ? local.Date.AddDays(1) : local.Date.AddHours(Math.Ceiling(local.TimeOfDay.TotalHours / step.TotalHours) * step.TotalHours);
+        var ticks = new List<DateTime>();
+        for (var t = start; Display.ToUtc(t) < To; t += step)
+        {
+            var utc = Display.ToUtc(t);
+            if (X(utc) > L + 14 && X(utc) < W - R - 10) ticks.Add(utc);
+        }
+        return ticks;
+    }
+
+    private string XLabel(DateTime utc) =>
+        To - From > TimeSpan.FromHours(30) ? Display.Local(utc).ToString("ddd dd", Display.Culture) : Display.Local(utc).ToString("HH'h'", Display.Culture);
+
+    /// <summary>Colunas de dica: uma por intervalo, com o valor de cada série.</summary>
+    private List<(double, double, string)> Columns()
+    {
+        var buckets = _all.Select(p => p.Bucket).Distinct().Order().ToList();
+        var width = Math.Max(2, (W - L - R) * BucketSeconds / Math.Max(1, (To - From).TotalSeconds));
+        return buckets.Select(b =>
+        {
+            var values = Series.Select(s => (s.Name, Point: s.Points.FirstOrDefault(p => p.Bucket == b)))
+                .Where(v => v.Point is not null)
+                .Select(v => $"{v.Name} {Display.Number(v.Point!.Value, Decimals)} {Unit}");
+            return (X(b) - width / 2, width, $"{Display.Local(b):dd/MM HH:mm} — {string.Join(" · ", values)}");
+        }).ToList();
+    }
+
+    private string Aria()
+    {
+        var parts = Series.Where(s => s.Points.Count > 0).Select(s =>
+            $"{s.Name}: mínima {Display.Number(s.Points.Min(p => p.Value), Decimals)}, máxima {Display.Number(s.Points.Max(p => p.Value), Decimals)}, " +
+            $"atual {Display.Number(s.Points[^1].Value, Decimals)} {Unit}");
+        return $"{Label}. {string.Join("; ", parts)}.";
+    }
+}

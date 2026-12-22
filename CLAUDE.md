@@ -86,6 +86,8 @@ ESP32 ──MQTT──▶ RabbitMQ (amq.topic, rk sensors.readings.#)
 - **Options Pattern** com `ValidateDataAnnotations().ValidateOnStart()`.
 - **DI**: Scoped (sessão/repositórios/handlers), Singleton (NpgsqlDataSource, conexão RabbitMQ, feed realtime), Transient (validators).
 - **Mapeamento manual** Entity ↔ DTO (`Application/Mappings/*.cs`) — **nunca AutoMapper**.
+- **Chamadas externas**: Refit 18 (`AddRefitGeneratedClient` + `ExternalJsonContext`) + `AddStandardResilienceHandler()` + `IMemoryCache`;
+  interfaces em `Application/Abstractions/External`, implementações em `Infrastructure/External`.
 - **Serilog** estruturado (console + arquivo opcional), `RequestLogging` na API.
 
 ---
@@ -98,7 +100,7 @@ SensorClimaCMC/
 ├── global.json · Directory.Build.props · Directory.Packages.props (Central Package Management)
 ├── Dockerfile (único, parametrizado: PROJECT/RUNTIME) · docker-compose.yml · .env.example · .dockerignore
 ├── CLAUDE.md · README.md · DescricaoInicial.md
-├── docs/            DOCUMENTACAO.md (arquitetura, API, fluxos) · INSTALACAO.md (dev, servidor, Rider)
+├── docs/            DOCUMENTACAO.md (arquitetura, API, fluxos) · INSTALACAO.md (dev, servidor, Rider) · PLUVIOMETRO.md · TEMPO.md
 ├── database/        Tabelas_novo.sql (script vigente) · legacy/Tabelas.sql (original) · migrations/ (V0002__*.sql em diante)
 ├── infra/rabbitmq/  rabbitmq.conf · enabled_plugins · definitions.json (fila, exchange, bindings)
 ├── .run/            configurações de execução do Rider (API + Worker + Web)
@@ -150,6 +152,10 @@ Cópia mantida também em `~/dev/pgsql/Script_Sensors/Tabelas_novo.sql`.
 | GET | `/readings/stats` | Estatísticas (min/max/avg/count) no período |
 | GET | `/reading-types` | Catálogo de tipos (unidade, faixa, limites) |
 | GET | `/rain/series` | Chuva em mm por intervalo (`sensorId`, `from`, `to`, `bucketSeconds`, `origin`), total, intensidade 15 min |
+| GET | `/weather/now` | Aba Tempo: sensores combinados (média ponderada 1/σ², sem discrepantes) + orvalho, sensação, umidade absoluta, pressão nível do mar, tendência 3 h |
+| GET | `/weather/series` | Séries combinadas (`quantities`=temperature,dewpoint,…) |
+| GET | `/weather/forecast` | Open-Meteo via Refit (cache 15 min, reserva 6 h; 503 sem fonte e sem cache) |
+| GET | `/weather/map` | Camadas NASA GIBS + quadros GOES-East GeoColor (DescribeDomains via Refit) |
 | GET | `/dashboard` | Tudo que o painel precisa em 1 chamada |
 | GET | `/system/messaging` | Contadores Inbox/Outbox por status |
 | GET | `/system/inbox/failed` | Mensagens com falha / dead-letter |
@@ -167,6 +173,9 @@ Blazor Web App, render mode Interactive Server. Consome somente a API (HttpClien
 - **Painel** (`/`): um bloco por sensor — termômetro SVG (temperatura), gauges radiais SVG (umidade, pressão, eCO2, eTVOC), altitude, sparkline dos últimos minutos, hora da última leitura e estado (ao vivo / desatualizado / sem dados).
 - **Pluviômetro**: `RainPanel` (componente que carrega os próprios dados de `/api/rain/series`) no Painel e no Panorama (compacto); `RainBars` (barras; traço na base = 0 mm reportado, vazio = sem relato); calibração editável em Sensores.
 - **Panorama** (`/overview`): KPIs resumidos; comparação entre sensores de temperatura/umidade (`MultiLineChart` com cor fixa por sensor `--series-N`, `RangeCompare` mín–méd–máx–atual, diferença maior−menor por intervalo); cartões compactos com variação ▲/▼ e mini-série; janela 1h/6h/24h/7d com buckets alinhados (`date_bin`).
+- **Tempo** (`/weather`): layout de estação meteorológica — Agora (ícone WMO + previsão 5 dias), Temperaturas, mapa de nuvens
+  (Leaflet local + NASA GIBS, animação de quadros de 10 min, marcador com os valores reais), Qualidade do ar (no lugar do vento),
+  Pressão, Umidade, Chuva. `CardChart`, `WeatherIcon`, `WeatherMap`. Detalhes: [`docs/TEMPO.md`](docs/TEMPO.md).
 - **Sensor** (`/sensors/{id}`): gráfico de linha por tipo com janela (1h, 6h, 24h, 7d), min/méd/máx.
 - **Histórico** (`/readings`): tabela paginada com filtros.
 - **Sensores** (`/sensors`): cadastro/edição.
@@ -215,6 +224,9 @@ sem neon/roxo/glow/badges decorativos; gráficos com rótulo direto e acessívei
 - Dapper + records posicionais: colunas na ordem do construtor e com tipos exatos (`COUNT(*)::int`).
 - Razor: `<text>` direto num `@foreach` dentro de SVG é interpretado como tag Razor → envolver em `<g>`.
 - Firmware: `arduino-cli` vem dentro do Arduino IDE Flatpak (`/var/lib/flatpak/app/cc.arduino.IDE2/.../resources/arduino-cli`) → `compile --fqbn esp32:esp32:esp32 --build-path <tmp>` valida o sketch sem abrir a IDE.
+- Refit 18 não tem mais `AddRefitClient`: usar `AddRefitGeneratedClient<T>(JsonSerializerContext)` e listar no contexto todo tipo lido/escrito.
+- Basemaps CARTO passaram a exigir chave (tiles com "API KEY REQUIRED"); GIBS `Reference_*_15m` em EPSG:3857 vem vazio → usar `Reference_Features`/`Reference_Labels` (Level9).
+- Coordenadas da estação (`Weather:*`) são dados pessoais: só em `.env`/user secrets, nunca em `appsettings.json` (repo público).
 - Apps file-based (`dotnet run x.cs`) têm `PublishAot=true` por padrão: o cliente SignalR falha no binding por reflection → `#:property PublishAot=false`.
 
 ## 10. Comandos

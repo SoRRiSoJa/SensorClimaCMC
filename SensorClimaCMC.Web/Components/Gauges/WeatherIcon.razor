@@ -1,0 +1,70 @@
+@* Ícone de condição do tempo (SVG próprio, 64×64). Icon = chave do WmoWeatherCode na API:
+   clear, partly, cloudy, fog, drizzle, rain, showers, storm, snow; "-night" troca o sol pela lua.
+   Decorativo por padrão (o texto da condição fica ao lado); informe Title para torná-lo uma imagem rotulada. *@
+<svg class="wxicon" viewBox="0 0 64 64" width="@Size" height="@Size" focusable="false"
+     role="@(Title is null ? null : "img")" aria-hidden="@(Title is null ? "true" : null)" aria-label="@Title">
+    @{
+        var night = Icon.EndsWith("-night", StringComparison.Ordinal);
+        var kind = night ? Icon[..^6] : Icon;
+        var hasCloud = kind is not "clear";
+        var smallSky = kind is "partly" or "showers";
+    }
+    @if (kind is "clear")
+    {
+        @if (night) { @Moon(32, 32, 17) } else { @Sun(32, 32, 12) }
+    }
+    else if (smallSky)
+    {
+        @if (night) { @Moon(22, 22, 12) } else { @Sun(23, 22, 9) }
+    }
+    @if (hasCloud)
+    {
+        <path class="wxicon__cloud @(kind is "storm" or "rain" ? "wxicon__cloud--dark" : null)"
+              d="M18 48h28a10 10 0 0 0 1.6-19.9A13 13 0 0 0 22.4 26 9 9 0 0 0 18 48z" />
+    }
+    @switch (kind)
+    {
+        case "drizzle":
+            <g class="wxicon__rain"><line x1="24" y1="53" x2="23" y2="56" /><line x1="32" y1="53" x2="31" y2="56" /><line x1="40" y1="53" x2="39" y2="56" /></g>
+            break;
+        case "rain" or "showers":
+            <g class="wxicon__rain"><line x1="24" y1="52" x2="21" y2="59" /><line x1="32" y1="52" x2="29" y2="59" /><line x1="40" y1="52" x2="37" y2="59" /></g>
+            break;
+        case "storm":
+            <path class="wxicon__bolt" d="M33 46l-7 10h6l-3 8 9-12h-6l3-6z" />
+            break;
+        case "snow":
+            <g class="wxicon__snow"><circle cx="24" cy="55" r="2" /><circle cx="32" cy="58" r="2" /><circle cx="40" cy="55" r="2" /></g>
+            break;
+        case "fog":
+            <g class="wxicon__fog"><line x1="14" y1="53" x2="50" y2="53" /><line x1="18" y1="58" x2="46" y2="58" /></g>
+            break;
+    }
+</svg>
+
+@code {
+    [Parameter, EditorRequired] public string Icon { get; set; } = "cloudy";
+    [Parameter] public int Size { get; set; } = 64;
+    [Parameter] public string? Title { get; set; }
+
+    private static RenderFragment Sun(double cx, double cy, double r) => __builder =>
+    {
+        <g class="wxicon__sun">
+            <circle cx="@Svg.F(cx)" cy="@Svg.F(cy)" r="@Svg.F(r)" />
+            @for (var i = 0; i < 8; i++)
+            {
+                var a = i * Math.PI / 4;
+                <line x1="@Svg.F(cx + Math.Cos(a) * (r + 4))" y1="@Svg.F(cy + Math.Sin(a) * (r + 4))"
+                      x2="@Svg.F(cx + Math.Cos(a) * (r + 8))" y2="@Svg.F(cy + Math.Sin(a) * (r + 8))" />
+            }
+        </g>
+    };
+
+    /// <summary>Lua crescente: círculo menos um círculo deslocado (arcos).</summary>
+    private static RenderFragment Moon(double cx, double cy, double r) => __builder =>
+    {
+        var d = $"M{Svg.F(cx + r * 0.2)} {Svg.F(cy - r)} A{Svg.F(r)} {Svg.F(r)} 0 1 0 {Svg.F(cx + r)} {Svg.F(cy + r * 0.35)} " +
+                $"A{Svg.F(r * 0.8)} {Svg.F(r * 0.8)} 0 0 1 {Svg.F(cx + r * 0.2)} {Svg.F(cy - r)}z";
+        <path class="wxicon__moon" d="@d" />
+    };
+}

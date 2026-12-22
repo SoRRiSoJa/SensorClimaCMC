@@ -36,6 +36,7 @@ sozinho, com termômetros, mostradores e gráficos de histórico.
 |---|---|
 | **Painel ao vivo** | Um bloco por sensor: termômetro, mostradores de umidade, pressão, eCO2 e eTVOC, altitude e um mini-gráfico dos últimos 15 minutos. Os valores mudam assim que a leitura chega, sem recarregar a página. |
 | **Panorama** | Visão geral em uma tela: indicadores-resumo (temperatura média e amplitude, umidade, tendência da pressão, qualidade do ar, sensores ao vivo), comparação entre os sensores de temperatura e de umidade (linhas sobrepostas, faixa mín–méd–máx de cada sensor e a diferença entre eles ao longo do tempo) e cartões compactos de todos os sensores com variação no período. Janelas de 1 h, 6 h, 24 h ou 7 dias. |
+| **Tempo** | Painel de estação meteorológica: temperatura, umidade e pressão **combinadas** de todos os sensores (média ponderada pela exatidão de cada modelo, descartando o que destoa), sensação térmica, ponto de orvalho, tendência da pressão, qualidade do ar e chuva. A condição do céu e a previsão de 5 dias vêm do Open-Meteo. O **mapa de nuvens por satélite** (NASA GIBS, GOES-East, a cada 10 min) tem animação e o marcador da estação com os valores reais. Veja [docs/TEMPO.md](docs/TEMPO.md). |
 | **Estado de cada sensor** | Distingue *ao vivo*, *desatualizado* (sem leitura há mais de 30 s), *sem dados* e *API indisponível*, e mostra a hora da última leitura. |
 | **Resumo por ambiente** | Junta os sensores do mesmo local ("ESCRITORIO") numa frase: temperatura, umidade, pressão e qualidade do ar pelo eCO2 ("ar bom", "ar aceitável", "convém ventilar", "ventilar agora"). |
 | **Pluviômetro** | Chuva hoje, na última hora e em 24 h, intensidade atual (mm/h, de fraca a muito forte) e barras por hora e por dia. O ESP32 envia o total de basculadas, então nenhuma chuva se perde se o Wi-Fi cair. A calibração (mm por basculada) é editável e vale para todo o histórico. Veja [docs/PLUVIOMETRO.md](docs/PLUVIOMETRO.md). |
@@ -147,6 +148,10 @@ A `Description` ("MODELO - LOCAL") identifica o sensor e o ambiente.
 
 ## Telas
 
+**Tempo:** sensores combinados, previsão e nuvens por satélite em volta da estação.
+
+![Aba Tempo](docs/images/tempo.png)
+
 | Histórico de um sensor | Painel no celular |
 |---|---|
 | ![Gráficos de histórico com mínima, média e máxima](docs/images/sensor.png) | ![Painel no celular](docs/images/celular.png) |
@@ -201,6 +206,9 @@ Documentação interativa em **http://localhost:5080/swagger**. Principais rotas
 | GET | `/api/readings/latest` | Última leitura de cada sensor e grandeza |
 | GET | `/api/readings/series` | Série agregada (média, mín, máx por intervalo) para gráficos |
 | GET | `/api/readings/stats` | Mínima, máxima, média e contagem num período |
+| GET | `/api/rain/series` | Chuva em mm por intervalo, total e intensidade atual |
+| GET | `/api/weather/now` · `/api/weather/series` | Aba Tempo: valores combinados dos sensores e grandezas derivadas (agora e séries) |
+| GET | `/api/weather/forecast` · `/api/weather/map` | Previsão (Open-Meteo) e camadas do mapa de nuvens (NASA GIBS) |
 | GET | `/api/system/messaging` | Estado da Inbox e da Outbox |
 | POST | `/api/system/inbox/{id}/retry` | Reprocessar uma mensagem rejeitada |
 | GET | `/health` | Saúde (PostgreSQL + RabbitMQ) |
@@ -276,6 +284,7 @@ SensorClimaCMC/
 |---|---|
 | [docs/INSTALACAO.md](docs/INSTALACAO.md) | Instalação detalhada: servidor, desenvolvimento, Rider, ESP32 e solução de problemas |
 | [docs/PLUVIOMETRO.md](docs/PLUVIOMETRO.md) | Pluviômetro: ligação ao ESP32, firmware, teste de bancada e calibração |
+| [docs/TEMPO.md](docs/TEMPO.md) | Aba Tempo: combinação dos sensores, fórmulas, fontes públicas (Open-Meteo, NASA GIBS), API e **coordenadas da estação** |
 | [docs/DOCUMENTACAO.md](docs/DOCUMENTACAO.md) | Arquitetura, contrato do firmware, confiabilidade da mensageria, banco de dados, API e configuração |
 | [CLAUDE.md](CLAUDE.md) | Plano de implementação e convenções do projeto |
 | [database/Tabelas_novo.sql](database/Tabelas_novo.sql) | Script do banco de dados |

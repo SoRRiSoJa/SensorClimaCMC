@@ -7,6 +7,7 @@ using SensorClimaCMC.Contracts.Rain;
 using SensorClimaCMC.Contracts.Readings;
 using SensorClimaCMC.Contracts.Sensors;
 using SensorClimaCMC.Contracts.Systems;
+using SensorClimaCMC.Contracts.Weather;
 
 namespace SensorClimaCMC.Web.Services;
 
@@ -82,6 +83,33 @@ public sealed class SensorClimaApiClient(HttpClient http)
 
     public async Task<ApiOutcome> RetryInboxAsync(Guid id, CancellationToken ct = default) =>
         await OutcomeAsync(await http.PostAsync($"api/system/inbox/{id}/retry", null, ct), ct);
+
+    // ---------- Aba Tempo ----------
+
+    /// <summary>Condições atuais da estação (sensores combinados + grandezas derivadas).</summary>
+    public Task<WeatherNowDto?> GetWeatherNowAsync(CancellationToken ct = default) =>
+        http.GetFromJsonAsync<WeatherNowDto>("api/weather/now", Json, ct);
+
+    /// <summary>Séries combinadas; <paramref name="quantities"/> = códigos separados por vírgula (temperature, dewpoint…).</summary>
+    public async Task<IReadOnlyList<WeatherSeriesDto>> GetWeatherSeriesAsync(string quantities, DateTime from, DateTime to,
+        int? bucketSeconds = null, CancellationToken ct = default)
+    {
+        var url = $"api/weather/series?quantities={Uri.EscapeDataString(quantities)}&from={Iso(from)}&to={Iso(to)}";
+        if (bucketSeconds is { } b) url += $"&bucketSeconds={b}";
+        return await http.GetFromJsonAsync<List<WeatherSeriesDto>>(url, Json, ct) ?? [];
+    }
+
+    /// <summary>Previsão regional; nulo quando a fonte externa está fora (HTTP 503).</summary>
+    public async Task<WeatherForecastDto?> GetWeatherForecastAsync(CancellationToken ct = default)
+    {
+        using var response = await http.GetAsync("api/weather/forecast", ct);
+        if (response.StatusCode == HttpStatusCode.ServiceUnavailable) return null;
+        response.EnsureSuccessStatusCode();
+        return await response.Content.ReadFromJsonAsync<WeatherForecastDto>(Json, ct);
+    }
+
+    public Task<WeatherMapDto?> GetWeatherMapAsync(CancellationToken ct = default) =>
+        http.GetFromJsonAsync<WeatherMapDto>("api/weather/map", Json, ct);
 
     private static string Iso(DateTime value) => Uri.EscapeDataString(value.ToUniversalTime().ToString("O"));
 

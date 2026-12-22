@@ -94,6 +94,23 @@ internal sealed class ReadingRepository(DbSession session, IOptions<DatabaseOpti
             ORDER BY 1
             """, new { sensorId, type = (int)type, from, to, bucketSeconds }, ct)).AsList();
 
+    public async Task<IReadOnlyList<SensorBucketRow>> GetBucketsBySensorAsync(IReadOnlyCollection<int> types, DateTime from, DateTime to,
+        int bucketSeconds, string? location, CancellationToken ct = default) =>
+        (await QueryAsync<SensorBucketRow>("""
+            SELECT s."Id" AS "SensorId", s."Name" AS "SensorName", COALESCE(s."Model", 'Unknown') AS "SensorModel", r."Type",
+                   date_bin(make_interval(secs => @bucketSeconds), r."RegisterDate", TIMESTAMPTZ '2000-01-01 00:00:00+00') AS "Bucket",
+                   ROUND(AVG(r."Value"), 4) AS "Avg",
+                   COUNT(*)::int AS "Count"
+            FROM "Readings" r
+            JOIN "Sensors" s ON s."Id" = r."SensorId"
+            WHERE s."IsActive"
+              AND r."Type" = ANY(@types)
+              AND r."RegisterDate" >= @from AND r."RegisterDate" <= @to
+              AND (CAST(@location AS text) IS NULL OR LOWER(s."Location") = LOWER(CAST(@location AS text)))
+            GROUP BY 1, 2, 3, 4, 5
+            ORDER BY 5
+            """, new { types = types.ToArray(), from, to, bucketSeconds, location }, ct)).AsList();
+
     public async Task<IReadOnlyList<RainBucketRow>> GetRainSeriesAsync(Guid sensorId, DateTime from, DateTime to, int bucketSeconds,
         DateTime origin, CancellationToken ct = default) =>
         (await QueryAsync<RainBucketRow>("""

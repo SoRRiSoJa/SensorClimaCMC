@@ -136,6 +136,10 @@ erros de validação vêm com `errors` por campo. Todas as datas estão em UTC (
 | GET | `/readings/stats?sensorId=&type=&from=&to=` | Mín/máx/média/contagem e último valor |
 | GET | `/reading-types` | Catálogo de tipos |
 | GET | `/rain/series?sensorId=&from=&to=&bucketSeconds=&origin=` | Chuva (mm) por intervalo, total, basculadas, intensidade dos últimos 15 min (mm/h), último relato. `origin` alinha os intervalos (ex.: meia-noite local) |
+| GET | `/weather/now?location=` | Aba Tempo: valores combinados dos sensores (média ponderada pela exatidão, sem discrepantes), ponto de orvalho, sensação térmica, umidade absoluta, pressão ao nível do mar, tendência da pressão em 3 h |
+| GET | `/weather/series?quantities=&from=&to=&bucketSeconds=&location=` | Séries combinadas (temperature, humidity, pressure, sealevelpressure, dewpoint, heatindex, absolutehumidity, eco2, etvoc) |
+| GET | `/weather/forecast` | Condição do céu e previsão diária (Open-Meteo, em cache). 503 se a fonte cair sem cópia em cache |
+| GET | `/weather/map` | Camadas do mapa (NASA GIBS) e instantes disponíveis da imagem de satélite |
 | GET | `/dashboard` | Sensores, últimas leituras e catálogo numa só chamada |
 | GET | `/system/messaging` | Contadores da Inbox/Outbox por status |
 | GET | `/system/inbox/failed?limit=` | Mensagens rejeitadas ou esgotadas |
@@ -149,16 +153,18 @@ Swagger: `/swagger`. Cabeçalho `X-Correlation-Id`: é aceito ou gerado, e propa
 
 - **CQRS**: `ICommand`/`IQuery<T>` sobre MediatR. Cada caso de uso fica numa pasta `Features/<Feature>`.
 - **Pipeline**: `LoggingBehavior` → `ValidationBehavior` (FluentValidation; devolve `Result` de validação em vez de lançar exceção) → `TransactionBehavior` (somente comandos; reaproveita a transação já aberta).
-- **Result pattern**: falhas esperadas viram `Result.Failure(Error)`, e o tipo do erro define o HTTP (`Validation` 400, `NotFound` 404, `Conflict` 409, `Failure` 422). Exceções viram 500 no `GlobalExceptionHandler`.
+- **Result pattern**: falhas esperadas viram `Result.Failure(Error)`, e o tipo do erro define o HTTP (`Validation` 400, `NotFound` 404, `Conflict` 409, `Unavailable` 503, `Failure` 422). Exceções viram 500 no `GlobalExceptionHandler`.
 - **Mapeamento manual**: Entity/ReadModel → DTO em `Application/Mappings`.
 - **Tempo de vida na DI**: `NpgsqlDataSource`, a conexão RabbitMQ e o `RealtimeFeed` são Singleton. `DbSession`, os repositórios e os handlers são Scoped. Os validators são Transient.
 - **Options** validadas na subida (`ValidateDataAnnotations().ValidateOnStart()`).
+- **Chamadas externas** (aba Tempo): interfaces em `Application/Abstractions/External`, implementadas em `Infrastructure/External` com **Refit 18** (cliente gerado em compilação + `ExternalJsonContext`), `AddStandardResilienceHandler()` (retry, timeout, circuit breaker) e `IMemoryCache` (previsão: 15 min + cópia de reserva de 6 h servida como `stale` se a fonte cair). Detalhes em [TEMPO.md](TEMPO.md).
 
 ## 7. Front-end (Blazor)
 
 - `SensorClimaApiClient`: HttpClient tipado. Os erros viram `ApiOutcome` com a mensagem do ProblemDetails.
 - `RealtimeFeed` (Singleton + HostedService): conexão SignalR única com reconexão automática e buffer circular por sensor e tipo. As páginas assinam o evento e chamam `InvokeAsync(StateHasChanged)`.
 - Componentes SVG em `Components/Gauges`: `RadialGauge` (faixas de alerta vindas de `ReadingTypes`), `Thermometer`, `Sparkline` e `LineChart` (faixa mín–máx; lacunas sem dados quebram a linha). Todos têm texto alternativo.
+- **Aba Tempo** (`/weather`): `CardChart` (linhas no mesmo eixo com mínima e máxima rotuladas e dica por intervalo), `WeatherIcon` (ícones SVG próprios por código WMO) e `WeatherMap` (Leaflet 1.9.4 local em `wwwroot/lib/leaflet`, via JS interop com `wwwroot/js/weatherMap.js`, carregado só nesta página). As imagens do mapa vêm direto do NASA GIBS para o navegador. Ver [TEMPO.md](TEMPO.md).
 - Estados distintos: **ao vivo**, **desatualizado** (sem leitura há mais de `Display:StaleAfterSeconds`), **sem dados** e **indisponível** (API fora).
 - Horários exibidos no fuso `Display:TimeZone` (padrão `America/Sao_Paulo`). O banco guarda UTC.
 
@@ -181,6 +187,8 @@ Toda chave pode ser sobrescrita por variável de ambiente (`Secao__Chave`).
 | `Cors:AllowedOrigins` | `http://localhost:5090` | API |
 | `Api:BaseUrl` | `http://localhost:5080` | Web |
 | `Display:TimeZone` / `StaleAfterSeconds` / `SparklineMinutes` | America/Sao_Paulo / 30 / 15 | Web |
+| `Weather:Latitude` / `Longitude` / `LocationName` / `ElevationMeters` | −23.5505 / −46.6333 / Minha estação / vazio | API (`.env`: `WEATHER_*`) — **ajuste para a sua estação**, ver [TEMPO.md](TEMPO.md) §5 |
+| `Weather:ForecastDays` / `ForecastCacheMinutes` / `StaleAfterMinutes` / `SatelliteHours` / `MapZoom` | 5 / 15 / 10 / 3 / 6 | API |
 
 ## 9. Testes
 
@@ -189,4 +197,5 @@ dotnet test --project SensorClimaCMC.Tests
 ```
 
 - **Unitários**: entidades e normalização, parser do payload (incluindo 200 mensagens geradas com Bogus no formato do firmware), política de retry, handler de ingestão (NSubstitute), `InboxProcessor` (sucesso, falha de negócio, exceção), pipeline de validação e mapeamento Result → HTTP.
+- **Aba Tempo**: fórmulas psicrométricas (valores de referência do NOAA e da tabela psicrométrica), fusão (pesos, descarte de discrepantes), códigos WMO, leitura do DescribeDomains do GIBS e da resposta do Open-Meteo, cópia de reserva da previsão, handler das séries e validador; integração: fusão sobre as médias por intervalo do PostgreSQL e "agora" filtrado por local.
 - **Integração** (Testcontainers, `postgres:19`): migrator idempotente, deduplicação na Inbox, fluxo completo Inbox → leitura → Outbox → publicação, rejeição e reprocessamento, série e estatísticas.

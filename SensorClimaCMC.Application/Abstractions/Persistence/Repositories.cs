@@ -27,6 +27,10 @@ public interface IReadingRepository
     Task<IReadOnlyList<SeriesPointRow>> GetSeriesAsync(Guid sensorId, SensorReadingType type, DateTime from, DateTime to, int bucketSeconds, CancellationToken ct = default);
     Task<ReadingStatsRow> GetStatsAsync(Guid sensorId, SensorReadingType type, DateTime from, DateTime to, CancellationToken ct = default);
 
+    /// <summary>Média por sensor ativo e intervalo dos <paramref name="types"/> (opcionalmente só de um local).</summary>
+    Task<IReadOnlyList<SensorBucketRow>> GetBucketsBySensorAsync(IReadOnlyCollection<int> types, DateTime from, DateTime to,
+        int bucketSeconds, string? location, CancellationToken ct = default);
+
     /// <summary>
     /// Basculadas por intervalo (alinhado em <paramref name="origin"/>) a partir do contador acumulado (Type 8):
     /// soma dos incrementos entre relatos consecutivos, usando o último relato anterior a <paramref name="from"/>
