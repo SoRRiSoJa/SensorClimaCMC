@@ -11,6 +11,18 @@ public sealed class Display(IOptions<DisplayOptions> options)
     private readonly TimeZoneInfo _zone = ResolveZone(options.Value.TimeZone);
 
     public TimeSpan StaleAfter { get; } = TimeSpan.FromSeconds(options.Value.StaleAfterSeconds);
+
+    /// <summary>O pluviômetro só reporta quando bascula ou a cada ~60 s (heartbeat): tolerância maior.</summary>
+    public TimeSpan StaleAfterFor(string model) =>
+        model == RainGaugeModel ? TimeSpan.FromSeconds(Math.Max(options.Value.StaleAfterSeconds, 180)) : StaleAfter;
+
+    public const string RainGaugeModel = "RainGauge";
+
+    /// <summary>Nome exibido do modelo ("RainGauge" → "Pluviômetro").</summary>
+    public static string ModelName(string model) => model == RainGaugeModel ? "Pluviômetro" : model;
+
+    /// <summary>Meia-noite local (fuso de exibição) do dia de <paramref name="utc"/>, em UTC.</summary>
+    public DateTime LocalMidnightUtc(DateTime utc) => ToUtc(Local(utc).Date);
     public int SparklineMinutes { get; } = options.Value.SparklineMinutes;
 
     public DateTime Local(DateTime utc) =>
@@ -30,6 +42,19 @@ public sealed class Display(IOptions<DisplayOptions> options)
         < 1000 => "ar aceitável",
         < 1500 => "convém ventilar",
         _ => "ventilar agora"
+    };
+
+    /// <summary>Milímetros de chuva: 2 casas abaixo de 10 mm (a basculada é ~0,25 mm), 1 casa acima.</summary>
+    public static string Mm(decimal? value) => value is null ? "—" : Number(value, Math.Abs(value.Value) < 10 ? 2 : 1);
+
+    /// <summary>Classificação usual da intensidade de chuva (mm/h).</summary>
+    public static string RainIntensity(decimal mmPerHour) => mmPerHour switch
+    {
+        <= 0 => "sem chuva",
+        < 2.5m => "chuva fraca",
+        < 10m => "chuva moderada",
+        < 50m => "chuva forte",
+        _ => "chuva muito forte"
     };
 
     /// <summary>"há 5 s", "há 3 min"… para a idade da última leitura.</summary>

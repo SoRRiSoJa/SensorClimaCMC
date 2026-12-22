@@ -1,5 +1,6 @@
 @page "/sensors/{Id:guid}"
 @implements IDisposable
+@using SensorClimaCMC.Contracts.Rain
 @using SensorClimaCMC.Contracts.Readings
 @using SensorClimaCMC.Contracts.Realtime
 @using SensorClimaCMC.Contracts.Sensors
@@ -22,7 +23,7 @@ else
 {
     <div class="page-head">
         <div>
-            <h1>@_sensor.Model <span class="h1-sub">@_sensor.Location</span></h1>
+            <h1>@Display.ModelName(_sensor.Model) <span class="h1-sub">@_sensor.Location</span></h1>
             <p class="page-head__sub">
                 @_sensor.Name
                 @if (_sensor.LastReadingAt is { } last)
@@ -36,7 +37,7 @@ else
             </p>
         </div>
         <div class="segmented" role="group" aria-label="Período">
-            @foreach (var (label, hours) in Ranges)
+            @foreach (var (label, hours) in _isRain ? RainRanges : Ranges)
             {
                 <button class="segmented__btn" aria-pressed="@(hours == _hours ? "true" : "false")" @onclick="() => SetRangeAsync(hours)">@label</button>
             }
@@ -46,6 +47,36 @@ else
     @if (_error is not null)
     {
         <div class="notice notice--error" role="alert">@_error</div>
+    }
+
+    @if (_isRain)
+    {
+        <section class="series" aria-labelledby="series-rain">
+            <div class="series__head">
+                <h2 id="series-rain">Chuva</h2>
+                @if (_rain is not null)
+                {
+                    var peak = _rain.Points.Count == 0 ? null : _rain.Points.MaxBy(p => p.Mm);
+                    <dl class="stats">
+                        <div><dt>Total no período</dt><dd>@Display.Mm(_rain.TotalMm) <small>mm</small></dd></div>
+                        <div><dt>Maior intervalo</dt><dd>@Display.Mm(peak?.Mm) <small>mm</small></dd></div>
+                        <div><dt>Intensidade (15 min)</dt><dd>@Display.Number(_rain.RateMmPerHour, 1) <small>mm/h</small></dd></div>
+                        <div><dt>Basculadas</dt><dd>@_rain.TotalTips.ToString("N0", Display.Culture)</dd></div>
+                        <div><dt>Última basculada</dt><dd>@(_rain.LastTipAt is { } tip ? Display.DateTimeShort(tip) : "—")</dd></div>
+                    </dl>
+                }
+            </div>
+            @if (_rain is null)
+            {
+                <p class="muted" aria-busy="true">Carregando chuva…</p>
+            }
+            else
+            {
+                <RainBars Points="_rain.Points" From="_rain.From" To="_rain.To" BucketSeconds="_rain.BucketSeconds" Width="860" Height="260" ShowTable="true"
+                          Label="Chuva por intervalo"
+                          Caption="@($"Chuva por intervalo de {BucketText(_rain.BucketSeconds)}, calculada pelo contador de basculadas × {Display.Number(_rain.MmPerTip, 4)} mm. Traço na base = reportou sem chuva; vazio = sem relato.")" />
+            }
+        </section>
     }
 
     @foreach (var type in _typesForSensor)
@@ -103,6 +134,7 @@ else
 
 @code {
     private static readonly (string Label, int Hours)[] Ranges = [("1 h", 1), ("6 h", 6), ("24 h", 24), ("7 dias", 168)];
+    private static readonly (string Label, int Hours)[] RainRanges = [("6 h", 6), ("24 h", 24), ("7 dias", 168), ("30 dias", 720)];
 
     [Parameter] public Guid Id { get; set; }
 
@@ -114,6 +146,8 @@ else
     private int[] _typesForSensor = [];
     private readonly Dictionary<int, ReadingSeriesDto> _series = new();
     private readonly Dictionary<int, ReadingStatsDto> _stats = new();
+    private bool _isRain;
+    private RainSeriesDto? _rain;
     private DateTime _lastRefresh;
     private readonly CancellationTokenSource _cts = new();
 
@@ -130,8 +164,11 @@ else
                 "BME280" => [1, 2, 3, 4],
                 "HDC1080" => [1, 2],
                 "CCS811" => [6, 7],
+                Display.RainGaugeModel => [],
                 _ => _types.Keys.Order().ToArray()
             };
+            _isRain = _sensor.Model == Display.RainGaugeModel;
+            if (_isRain && _hours == 1) _hours = 24;
             await LoadSeriesAsync();
             Feed.ReadingReceived += OnReading;
         }
@@ -145,6 +182,7 @@ else
     {
         _hours = hours;
         _series.Clear();
+        _rain = null;
         await LoadSeriesAsync();
     }
 
@@ -155,6 +193,9 @@ else
         _lastRefresh = to;
         try
         {
+            if (_isRain)
+                // Intervalos alinhados à meia-noite local (totais por dia corretos no fuso de exibição)
+                _rain = await Api.GetRainSeriesAsync(Id, from, to, null, Display.LocalMidnightUtc(to), _cts.Token);
             await Task.WhenAll(_typesForSensor.Select(async type =>
             {
                 var series = Api.GetSeriesAsync(Id, type, from, to, ct: _cts.Token);
@@ -170,10 +211,10 @@ else
         }
     }
 
-    /// <summary>Novas leituras deste sensor: atualiza a janela de 1 h a cada 15 s (as maiores são agregadas).</summary>
+    /// <summary>Novas leituras deste sensor: atualiza a janela de 1 h (ou a chuva, em qualquer janela) a cada 15 s.</summary>
     private void OnReading(ReadingRegisteredEvent evt)
     {
-        if (evt.SensorId != Id || _hours > 1 || DateTime.UtcNow - _lastRefresh < TimeSpan.FromSeconds(15)) return;
+        if (evt.SensorId != Id || (_hours > 1 && !_isRain) || DateTime.UtcNow - _lastRefresh < TimeSpan.FromSeconds(15)) return;
         _lastRefresh = DateTime.UtcNow;
         _ = InvokeAsync(async () =>
         {

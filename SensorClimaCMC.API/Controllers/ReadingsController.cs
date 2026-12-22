@@ -27,7 +27,7 @@ public sealed class ReadingsController(ISender sender) : ApiControllerBase(sende
 
     /// <summary>Série temporal agregada (média, mínimo e máximo por intervalo).</summary>
     /// <param name="sensorId">Sensor.</param>
-    /// <param name="type">Tipo (1 temperatura, 2 umidade, 3 pressão, 4 altitude, 6 eCO2, 7 eTVOC).</param>
+    /// <param name="type">Tipo (1 temperatura, 2 umidade, 3 pressão, 4 altitude, 6 eCO2, 7 eTVOC, 8 basculadas acumuladas — para chuva em mm use /api/rain/series).</param>
     /// <param name="from">Início (UTC). Padrão: 1 hora atrás.</param>
     /// <param name="to">Fim (UTC). Padrão: agora.</param>
     /// <param name="bucketSeconds">Tamanho do intervalo em segundos. Padrão: automático (~240 pontos).</param>

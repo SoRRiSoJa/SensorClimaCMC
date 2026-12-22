@@ -1,0 +1,181 @@
+@implements IAsyncDisposable
+@using SensorClimaCMC.Contracts.Rain
+@using SensorClimaCMC.Contracts.Realtime
+@inject SensorClimaApiClient Api
+@inject RealtimeFeed Feed
+@inject Display Display
+@inject ILogger<RainPanel> Logger
+@* Pluviômetro: chuva hoje / última hora / 24 h / intensidade e barras. Carrega os próprios dados e se atualiza quando
+   chega um relato do contador (Type 8) deste sensor. Compact = versão para os cartões do Panorama. *@
+
+@if (_error is not null && _today is null)
+{
+    <p class="muted small" role="status">Chuva indisponível: @_error</p>
+}
+else if (_today is null)
+{
+    <p class="muted small" aria-busy="true">Carregando chuva…</p>
+}
+else if (Compact)
+{
+    <dl class="mini__rows">
+        <div class="mini__row">
+            <dt>Chuva hoje</dt>
+            <dd><span class="mini__value">@Display.Mm(_today.TotalMm)<small>mm</small></span></dd>
+            <div class="mini__spark">@MiniBars(_today)</div>
+        </div>
+        <div class="mini__row">
+            <dt>Última hora</dt>
+            <dd><span class="mini__value">@Display.Mm(_hour?.TotalMm)<small>mm</small></span></dd>
+        </div>
+        <div class="mini__row">
+            <dt>Agora</dt>
+            <dd><span class="mini__value">@Display.Number(_today.RateMmPerHour, 1)<small>mm/h</small></span>
+                <span class="mini__delta">@Display.RainIntensity(_today.RateMmPerHour)</span></dd>
+        </div>
+    </dl>
+}
+else
+{
+    <div class="rain">
+        <p class="rain__lead">@Headline()</p>
+        <dl class="stats rain__stats">
+            <div><dt>Hoje</dt><dd>@Display.Mm(_today.TotalMm) <small>mm</small></dd></div>
+            <div><dt>Última hora</dt><dd>@Display.Mm(_hour?.TotalMm) <small>mm</small></dd></div>
+            <div><dt>Últimas 24 h</dt><dd>@Display.Mm(_day?.TotalMm) <small>mm</small></dd></div>
+            <div><dt>Intensidade (15 min)</dt><dd>@Display.Number(_today.RateMmPerHour, 1) <small>mm/h</small></dd></div>
+            <div><dt>30 dias</dt><dd>@Display.Mm(_month?.TotalMm) <small>mm</small></dd></div>
+        </dl>
+        <div class="rain__charts">
+            <div>
+                <h4 class="panel__sub">Hoje, por hora</h4>
+                <RainBars Points="_today.Points" From="_midnight" To="_midnight.AddDays(1)" BucketSeconds="3600" Height="190"
+                          Label="Chuva por hora hoje" EmptyText="O pluviômetro ainda não reportou hoje." />
+            </div>
+            @if (_month is not null)
+            {
+                <div>
+                    <h4 class="panel__sub">Últimos 30 dias, por dia</h4>
+                    <RainBars Points="_month.Points" From="_month.From" To="_midnight.AddDays(1)" BucketSeconds="86400" Height="190"
+                              Label="Chuva por dia nos últimos 30 dias" ShowTable="true" />
+                </div>
+            }
+        </div>
+        <p class="panel__note">
+            Calibração: @Display.Number(_today.MmPerTip, 4) mm por basculada@(_today.MmPerTip == 0.25m ? " (padrão — calibre na página Sensores)" : "").
+            Traço na base = pluviômetro reportou sem chuva; vazio = sem relato.
+        </p>
+    </div>
+}
+
+@code {
+    [Parameter, EditorRequired] public Guid SensorId { get; set; }
+    [Parameter] public bool Compact { get; set; }
+
+    private RainSeriesDto? _today, _hour, _day, _month;
+    private DateTime _midnight;
+    private string? _error;
+    private DateTime _loadedAt;
+    private int _loading;
+    private PeriodicTimer? _timer;
+    private readonly CancellationTokenSource _cts = new();
+
+    protected override async Task OnInitializedAsync()
+    {
+        await LoadAsync();
+        Feed.ReadingReceived += OnReading;
+        _ = TickAsync();
+    }
+
+    private async Task LoadAsync()
+    {
+        if (Interlocked.Exchange(ref _loading, 1) == 1) return;
+        try
+        {
+            var now = DateTime.UtcNow;
+            _midnight = Display.LocalMidnightUtc(now);
+            var today = Api.GetRainSeriesAsync(SensorId, _midnight, now, 3600, _midnight, _cts.Token);
+            var hour = Api.GetRainSeriesAsync(SensorId, now.AddHours(-1), now, 300, null, _cts.Token);
+            var day = Compact ? Task.FromResult<RainSeriesDto?>(null) : Api.GetRainSeriesAsync(SensorId, now.AddHours(-24), now, 3600, null, _cts.Token);
+            var month = Compact ? Task.FromResult<RainSeriesDto?>(null)
+                : Api.GetRainSeriesAsync(SensorId, _midnight.AddDays(-29), now, 86_400, _midnight, _cts.Token);
+            (_today, _hour, _day, _month) = (await today, await hour, await day, await month);
+            _loadedAt = now;
+            _error = null;
+        }
+        catch (Exception ex) when (ex is HttpRequestException or System.Text.Json.JsonException)
+        {
+            Logger.LogWarning(ex, "Falha ao carregar a chuva do sensor {Sensor}", SensorId);
+            _error = ex.Message;
+        }
+        catch (TaskCanceledException) { }
+        finally
+        {
+            Interlocked.Exchange(ref _loading, 0);
+        }
+    }
+
+    /// <summary>Basculada nova deste pluviômetro → recarrega (no máximo a cada 5 s).</summary>
+    private void OnReading(ReadingRegisteredEvent evt)
+    {
+        if (evt.SensorId != SensorId || evt.Type != 8 || DateTime.UtcNow - _loadedAt < TimeSpan.FromSeconds(5)) return;
+        _ = InvokeAsync(async () =>
+        {
+            await LoadAsync();
+            StateHasChanged();
+        });
+    }
+
+    /// <summary>A intensidade de 15 min decai e o dia vira à meia-noite mesmo sem relatos novos.</summary>
+    private async Task TickAsync()
+    {
+        _timer = new PeriodicTimer(TimeSpan.FromSeconds(60));
+        try
+        {
+            while (await _timer.WaitForNextTickAsync(_cts.Token))
+            {
+                await InvokeAsync(async () =>
+                {
+                    await LoadAsync();
+                    StateHasChanged();
+                });
+            }
+        }
+        catch (OperationCanceledException) { }
+    }
+
+    private string Headline()
+    {
+        if (_today is null) return "";
+        if (_today.RateMmPerHour > 0)
+            return $"Chovendo agora: {Display.Number(_today.RateMmPerHour, 1)} mm/h ({Display.RainIntensity(_today.RateMmPerHour)}) · {Display.Mm(_today.TotalMm)} mm hoje.";
+        var lastTip = new[] { _today.LastTipAt, _day?.LastTipAt, _month?.LastTipAt }.Max();
+        return lastTip is { } at
+            ? $"Sem chuva agora · última basculada {Display.Age(at, DateTime.UtcNow)} ({Display.DateTimeShort(at)})."
+            : "Sem chuva registrada nos últimos 30 dias.";
+    }
+
+    /// <summary>Mini-barras (24 h de hoje) para o cartão compacto: decorativo, os números estão ao lado.</summary>
+    private RenderFragment MiniBars(RainSeriesDto today) => __builder =>
+    {
+        const double w = 200, h = 22;
+        var max = Math.Max(1m, today.Points.Count == 0 ? 0 : today.Points.Max(p => p.Mm));
+        <svg class="rain__mini" viewBox="0 0 @w @h" preserveAspectRatio="none" aria-hidden="true" focusable="false">
+            <line class="rbars__base" x1="0" x2="@w" y1="@(h - 0.5)" y2="@(h - 0.5)" />
+            @foreach (var p in today.Points.Where(p => p.Mm > 0))
+            {
+                var hour = (p.Bucket - _midnight).TotalHours;
+                var bh = Math.Max(1.5, (double)(p.Mm / max) * (h - 2));
+                <rect class="rbars__bar" x="@Svg.F(hour / 24 * w + 0.5)" y="@Svg.F(h - bh)" width="@Svg.F(w / 24 - 1)" height="@Svg.F(bh)" />
+            }
+        </svg>
+    };
+
+    public async ValueTask DisposeAsync()
+    {
+        Feed.ReadingReceived -= OnReading;
+        await _cts.CancelAsync();
+        _timer?.Dispose();
+        _cts.Dispose();
+    }
+}

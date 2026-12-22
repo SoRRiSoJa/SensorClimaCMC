@@ -30,6 +30,9 @@ public sealed class Reading
         if (!type.IsSupportedBy(sensor.Model))
             return DomainErrors.Reading.TypeNotSupported(type.ToString(), sensor.Model.ToString());
 
+        if (ReadingValueNormalizer.IsCounter(type) && rawValue != decimal.Truncate(rawValue))
+            return DomainErrors.Reading.NotACounter(type.ToString(), rawValue);
+
         var value = ReadingValueNormalizer.Normalize(type, rawValue);
         var (min, max) = ReadingValueNormalizer.PhysicalRange(type);
         if (value < min || value > max)

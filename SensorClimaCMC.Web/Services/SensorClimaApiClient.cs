@@ -3,6 +3,7 @@ using System.Net.Http.Json;
 using System.Text.Json;
 using SensorClimaCMC.Contracts.Common;
 using SensorClimaCMC.Contracts.Dashboard;
+using SensorClimaCMC.Contracts.Rain;
 using SensorClimaCMC.Contracts.Readings;
 using SensorClimaCMC.Contracts.Sensors;
 using SensorClimaCMC.Contracts.Systems;
@@ -45,6 +46,16 @@ public sealed class SensorClimaApiClient(HttpClient http)
         var url = $"api/readings/series?sensorId={sensorId}&type={type}&from={Iso(from)}&to={Iso(to)}";
         if (bucketSeconds is { } b) url += $"&bucketSeconds={b}";
         return http.GetFromJsonAsync<ReadingSeriesDto>(url, Json, ct);
+    }
+
+    /// <summary>Chuva (mm) por intervalo; <paramref name="origin"/> alinha os intervalos (ex.: meia-noite local).</summary>
+    public Task<RainSeriesDto?> GetRainSeriesAsync(Guid sensorId, DateTime from, DateTime to, int? bucketSeconds = null,
+        DateTime? origin = null, CancellationToken ct = default)
+    {
+        var url = $"api/rain/series?sensorId={sensorId}&from={Iso(from)}&to={Iso(to)}";
+        if (bucketSeconds is { } b) url += $"&bucketSeconds={b}";
+        if (origin is { } o) url += $"&origin={Iso(o)}";
+        return http.GetFromJsonAsync<RainSeriesDto>(url, Json, ct);
     }
 
     public Task<ReadingStatsDto?> GetStatsAsync(Guid sensorId, int type, DateTime from, DateTime to, CancellationToken ct = default) =>

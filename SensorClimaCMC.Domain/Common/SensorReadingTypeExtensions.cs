@@ -15,6 +15,7 @@ public static class SensorReadingTypeExtensions
         SensorReadingType.Altitude => "m",
         SensorReadingType.ECO2 => "ppm",
         SensorReadingType.ETVOC => "ppb",
+        SensorReadingType.RainTips => "basculadas",
         _ => string.Empty
     };
 
@@ -25,6 +26,7 @@ public static class SensorReadingTypeExtensions
             or SensorReadingType.Pressure or SensorReadingType.Altitude,
         SensorModel.HDC1080 => type is SensorReadingType.Temperature or SensorReadingType.Humidity,
         SensorModel.CCS811 => type is SensorReadingType.ECO2 or SensorReadingType.ETVOC,
+        SensorModel.RainGauge => type is SensorReadingType.RainTips,
         _ => true
     };
 }

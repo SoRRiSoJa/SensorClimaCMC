@@ -43,7 +43,8 @@ internal sealed class CreateSensorCommandHandler(ISensorRepository sensors, Time
 }
 
 // ---------- UpdateSensor ----------
-public sealed record UpdateSensorCommand(Guid Id, string Name, string? Location, bool IsActive) : ICommand<SensorDto>;
+public sealed record UpdateSensorCommand(Guid Id, string Name, string? Location, bool IsActive, decimal? RainMmPerTip = null)
+    : ICommand<SensorDto>;
 
 internal sealed class UpdateSensorCommandValidator : AbstractValidator<UpdateSensorCommand>
 {
@@ -52,6 +53,11 @@ internal sealed class UpdateSensorCommandValidator : AbstractValidator<UpdateSen
         RuleFor(x => x.Id).NotEmpty();
         RuleFor(x => x.Name).NotEmpty().WithMessage("O nome é obrigatório.").MaximumLength(Sensor.NameMaxLength);
         RuleFor(x => x.Location).MaximumLength(Sensor.LocationMaxLength);
+        RuleFor(x => x.RainMmPerTip!.Value)
+            .InclusiveBetween(Sensor.MinRainMmPerTip, Sensor.MaxRainMmPerTip)
+            .When(x => x.RainMmPerTip.HasValue)
+            .OverridePropertyName(nameof(UpdateSensorCommand.RainMmPerTip))
+            .WithMessage($"A calibração do pluviômetro deve ficar entre {Sensor.MinRainMmPerTip} e {Sensor.MaxRainMmPerTip} mm por basculada.");
     }
 }
 
@@ -66,7 +72,7 @@ internal sealed class UpdateSensorCommandHandler(ISensorRepository sensors, Time
         if (await sensors.ExistsByNameAsync(request.Name.Trim(), request.Id, ct))
             return DomainErrors.Sensor.DuplicateName(request.Name.Trim());
 
-        var updated = sensor.Update(request.Name, request.Location, request.IsActive, clock.GetUtcNow().UtcDateTime);
+        var updated = sensor.Update(request.Name, request.Location, request.IsActive, clock.GetUtcNow().UtcDateTime, request.RainMmPerTip);
         if (updated.IsFailure) return updated.Error;
 
         await sensors.UpdateAsync(sensor, ct);

@@ -9,6 +9,9 @@ public static class DomainErrors
         public static Error NameTooLong(int max) => Error.Validation("Sensor.NameTooLong", $"O nome do sensor deve ter no máximo {max} caracteres.");
         public static Error NotFound(Guid id) => Error.NotFound("Sensor.NotFound", $"Sensor '{id}' não encontrado.");
         public static Error DuplicateName(string name) => Error.Conflict("Sensor.DuplicateName", $"Já existe um sensor com o nome '{name}'.");
+        public static Error InvalidRainMmPerTip(decimal min, decimal max) =>
+            Error.Validation("Sensor.InvalidRainMmPerTip", $"A calibração do pluviômetro deve ficar entre {min} e {max} mm por basculada.");
+        public static Error NotRainGauge(Guid id) => Error.Validation("Sensor.NotRainGauge", $"O sensor '{id}' não é um pluviômetro.");
     }
 
     public static class Reading
@@ -18,6 +21,8 @@ public static class DomainErrors
             Error.Validation("Reading.TypeNotSupported", $"O sensor {model} não publica leituras do tipo {type}.");
         public static Error OutOfRange(string type, decimal value, decimal min, decimal max) =>
             Error.Validation("Reading.OutOfRange", $"Valor {value} fora da faixa física de {type} ({min} a {max}).");
+        public static Error NotACounter(string type, decimal value) =>
+            Error.Validation("Reading.NotACounter", $"{type} é um contador e só aceita inteiros (recebido {value}).");
         public static readonly Error InvalidValue = Error.Validation("Reading.InvalidValue", "Valor da leitura inválido (NaN/Infinito ou não numérico).");
     }
 

@@ -53,6 +53,12 @@ Tópico `sensors/readings/{type}`; no RabbitMQ os `/` viram `.` (routing key `se
 | 4 | Altitude | m | BME280 |
 | 6 | eCO2 | ppm | CCS811 |
 | 7 | eTVOC | ppb | CCS811 |
+| 8 | Basculadas (total acumulado) | — | Pluviômetro (`PLUVIOMETRO - <LOCAL>`) |
+
+O Type 8 é um **contador**: só aceita inteiros (`1234` ou `1234.00`). A chuva em mm não é gravada. Ela é calculada
+na consulta (`/api/rain/series`): soma dos incrementos entre relatos consecutivos (o último relato antes do período
+serve de base) × `Sensors.RainMmPerTip` (padrão 0,25 mm). Queda do contador = ESP32 zerado → conta o novo valor inteiro.
+Ver [PLUVIOMETRO.md](PLUVIOMETRO.md).
 
 Regras do `SensorPayloadParser`:
 - `Value` pode chegar como número ou string (`"25.45"`, formato antigo); `nan`/`inf` são rejeitados.
@@ -63,7 +69,7 @@ Regras do `SensorPayloadParser`:
 - O payload não traz horário, então vale o horário (UTC) de recebimento no Worker.
 
 As structs C do firmware têm classes equivalentes em `Domain/Entities/Firmware`
-(`Bme280Data`, `Hdc1080Data`, `Ccs811Data`, `SensorReading`). O endpoint `GET /api/sensors/{id}/snapshot`
+(`Bme280Data`, `Hdc1080Data`, `Ccs811Data`, `RainGaugeData`, `SensorReading`). O endpoint `GET /api/sensors/{id}/snapshot`
 devolve a última leitura de cada sensor nesse formato.
 
 ## 3. Confiabilidade da mensageria
@@ -121,7 +127,7 @@ erros de validação vêm com `errors` por campo. Todas as datas estão em UTC (
 | GET | `/sensors?activeOnly=` | Lista sensores |
 | GET | `/sensors/{id}` | Detalhe |
 | POST | `/sensors` | Cria (`name`, `location?`) — 201 / 400 / 409 |
-| PUT | `/sensors/{id}` | Atualiza `name`, `location`, `isActive` |
+| PUT | `/sensors/{id}` | Atualiza `name`, `location`, `isActive` e, em pluviômetros, `rainMmPerTip` (calibração) |
 | DELETE | `/sensors/{id}` | Remove o sensor e suas leituras |
 | GET | `/sensors/{id}/snapshot` | Última leitura no formato das structs do firmware |
 | GET | `/readings?sensorId=&type=&from=&to=&page=&pageSize=` | Histórico paginado (pageSize ≤ 500) |
@@ -129,6 +135,7 @@ erros de validação vêm com `errors` por campo. Todas as datas estão em UTC (
 | GET | `/readings/series?sensorId=&type=&from=&to=&bucketSeconds=` | Série agregada (avg/min/max por intervalo; sem `bucketSeconds`, gera cerca de 240 pontos) |
 | GET | `/readings/stats?sensorId=&type=&from=&to=` | Mín/máx/média/contagem e último valor |
 | GET | `/reading-types` | Catálogo de tipos |
+| GET | `/rain/series?sensorId=&from=&to=&bucketSeconds=&origin=` | Chuva (mm) por intervalo, total, basculadas, intensidade dos últimos 15 min (mm/h), último relato. `origin` alinha os intervalos (ex.: meia-noite local) |
 | GET | `/dashboard` | Sensores, últimas leituras e catálogo numa só chamada |
 | GET | `/system/messaging` | Contadores da Inbox/Outbox por status |
 | GET | `/system/inbox/failed?limit=` | Mensagens rejeitadas ou esgotadas |

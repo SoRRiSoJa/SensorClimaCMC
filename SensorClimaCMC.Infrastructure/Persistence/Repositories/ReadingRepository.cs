@@ -94,6 +94,41 @@ internal sealed class ReadingRepository(DbSession session, IOptions<DatabaseOpti
             ORDER BY 1
             """, new { sensorId, type = (int)type, from, to, bucketSeconds }, ct)).AsList();
 
+    public async Task<IReadOnlyList<RainBucketRow>> GetRainSeriesAsync(Guid sensorId, DateTime from, DateTime to, int bucketSeconds,
+        DateTime origin, CancellationToken ct = default) =>
+        (await QueryAsync<RainBucketRow>("""
+            WITH w AS (
+                SELECT r."RegisterDate", r."Value"
+                FROM "Readings" r
+                WHERE r."SensorId" = @sensorId AND r."Type" = @type
+                  AND r."RegisterDate" >= @from AND r."RegisterDate" <= @to
+                UNION ALL
+                (SELECT r."RegisterDate", r."Value"          -- base: último total antes do período
+                 FROM "Readings" r
+                 WHERE r."SensorId" = @sensorId AND r."Type" = @type AND r."RegisterDate" < @from
+                 ORDER BY r."RegisterDate" DESC
+                 LIMIT 1)
+            ), d AS (
+                SELECT w."RegisterDate",
+                       CASE
+                           WHEN LAG(w."Value") OVER o IS NULL THEN 0                       -- 1º relato da história: só referência
+                           WHEN w."Value" >= LAG(w."Value") OVER o THEN w."Value" - LAG(w."Value") OVER o
+                           ELSE w."Value"                                                  -- contador reiniciou
+                       END AS "Inc"
+                FROM w
+                WINDOW o AS (ORDER BY w."RegisterDate", w."Value")
+            )
+            SELECT date_bin(make_interval(secs => @bucketSeconds), d."RegisterDate", @origin) AS "Bucket",
+                   SUM(d."Inc")::int AS "Tips",
+                   COUNT(*)::int AS "Reports",
+                   MAX(d."RegisterDate") AS "LastReportAt",
+                   MAX(d."RegisterDate") FILTER (WHERE d."Inc" > 0) AS "LastTipAt"
+            FROM d
+            WHERE d."RegisterDate" >= @from
+            GROUP BY 1
+            ORDER BY 1
+            """, new { sensorId, type = (int)SensorReadingType.RainTips, from, to, bucketSeconds, origin }, ct)).AsList();
+
     public Task<ReadingStatsRow> GetStatsAsync(Guid sensorId, SensorReadingType type, DateTime from, DateTime to, CancellationToken ct = default) =>
         QuerySingleAsync<ReadingStatsRow>("""
             WITH f AS (

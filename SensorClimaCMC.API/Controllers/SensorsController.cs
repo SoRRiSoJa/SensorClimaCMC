@@ -41,14 +41,14 @@ public sealed class SensorsController(ISender sender) : ApiControllerBase(sender
         (await Sender.Send(new CreateSensorCommand(request.Name, request.Location, request.Model, request.DeviceId), ct))
         .ToCreated(this, nameof(GetById), s => new { id = s.Id });
 
-    /// <summary>Atualiza nome, local e situação.</summary>
+    /// <summary>Atualiza nome, local, situação e (pluviômetros) a calibração em mm por basculada.</summary>
     [HttpPut("{id:guid}")]
     [ProducesResponseType<SensorDto>(StatusCodes.Status200OK)]
     [ProducesResponseType<ValidationProblemDetails>(StatusCodes.Status400BadRequest)]
     [ProducesResponseType<ProblemDetails>(StatusCodes.Status404NotFound)]
     [ProducesResponseType<ProblemDetails>(StatusCodes.Status409Conflict)]
     public async Task<IActionResult> Update(Guid id, [FromBody] UpdateSensorRequest request, CancellationToken ct) =>
-        (await Sender.Send(new UpdateSensorCommand(id, request.Name, request.Location, request.IsActive), ct)).ToActionResult(this);
+        (await Sender.Send(new UpdateSensorCommand(id, request.Name, request.Location, request.IsActive, request.RainMmPerTip), ct)).ToActionResult(this);
 
     /// <summary>Remove o sensor e todas as suas leituras.</summary>
     [HttpDelete("{id:guid}")]

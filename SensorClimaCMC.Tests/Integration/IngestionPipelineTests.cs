@@ -28,8 +28,8 @@ public class IngestionPipelineTests(PostgresFixture db)
         await db.Services.GetRequiredService<DatabaseMigrator>().MigrateAsync(Ct);
         await db.Services.GetRequiredService<DatabaseMigrator>().MigrateAsync(Ct);
 
-        (await db.ScalarAsync<long>("""SELECT COUNT(*) FROM "__SchemaHistory" """)).ShouldBe(2);
-        (await db.ScalarAsync<long>("""SELECT COUNT(*) FROM "ReadingTypes" """)).ShouldBe(6);
+        (await db.ScalarAsync<long>("""SELECT COUNT(*) FROM "__SchemaHistory" """)).ShouldBe(3);
+        (await db.ScalarAsync<long>("""SELECT COUNT(*) FROM "ReadingTypes" """)).ShouldBe(7);
     }
 
     [Fact]
@@ -84,6 +84,27 @@ public class IngestionPipelineTests(PostgresFixture db)
         var inboxId = await db.ScalarAsync<Guid>("""SELECT "Id" FROM "InboxMessages" WHERE "MessageId" = @id""", ("id", id));
         (await db.SendAsync(new SensorClimaCMC.Application.Features.Systems.RetryInboxMessageCommand(inboxId))).IsSuccess.ShouldBeTrue();
         (await db.ScalarAsync<int>("""SELECT "Status" FROM "InboxMessages" WHERE "Id" = @id""", ("id", inboxId))).ShouldBe(0);
+    }
+
+    [Fact]
+    public async Task Pluviometro_do_firmware_cria_sensor_RainGauge_e_rejeita_contador_fracionado()
+    {
+        var location = $"QUINTAL{Random.Shared.Next(100_000)}";
+        await Receive(Guid.NewGuid().ToString(), "sensors.readings.8", $$"""{"Description":"PLUVIOMETRO - {{location}}","Type":8,"Value":1234.00}""");
+        var bad = $"rain-{Guid.NewGuid()}";
+        await Receive(bad, "sensors.readings.8", $$"""{"Description":"PLUVIOMETRO - {{location}}","Type":8,"Value":12.5}""");
+        await DrainInbox();
+
+        var sensor = (await db.SendAsync(new GetSensorsQuery(ActiveOnly: false))).Value.Single(s => s.Location == location);
+        sensor.Model.ShouldBe("RainGauge");
+        sensor.RainMmPerTip.ShouldBe(0.25m);
+        (await db.SendAsync(new GetLatestReadingsQuery(sensor.Id))).Value.Single().Value.ShouldBe(1234m);
+        (await db.ScalarAsync<int>("""SELECT "Status" FROM "InboxMessages" WHERE "MessageId" = @id""", ("id", bad))).ShouldBe(2);
+
+        var snapshot = (await db.SendAsync(new GetSensorSnapshotQuery(sensor.Id))).Value;
+        snapshot.RainGauge.ShouldNotBeNull();
+        snapshot.RainGauge!.TotalTips.ShouldBe(1234m);
+        snapshot.Bme280.ShouldBeNull();
     }
 
     [Fact]
