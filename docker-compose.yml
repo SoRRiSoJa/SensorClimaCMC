@@ -150,6 +150,8 @@ services:
       BASE_TOPIC: sensors/readings
       INTERVAL_MS: ${SIMULATOR_INTERVAL_MS:-2000}
       LOCATION: ${SIMULATOR_LOCATION:-SIMULADO}
+      # Pressão da estação a esta altitude (igual ao BME280 real); use a mesma de WEATHER_ELEVATION_M
+      ELEVATION_M: ${SIMULATOR_ELEVATION_M:-${WEATHER_ELEVATION_M:-0}}
 
 volumes:
   pgdata:

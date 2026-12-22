@@ -28,7 +28,10 @@ COPY SensorClimaCMC.Contracts/      SensorClimaCMC.Contracts/
 COPY SensorClimaCMC.Application/    SensorClimaCMC.Application/
 COPY SensorClimaCMC.Infrastructure/ SensorClimaCMC.Infrastructure/
 COPY ${PROJECT}/ ${PROJECT}/
-RUN dotnet publish ${PROJECT}/${PROJECT}.csproj -c Release --no-restore -o /app /p:UseAppHost=false
+# Sem --no-restore: o restore acima só viu os .csproj e, sem os .razor, o SDK não traz o pacote
+# Microsoft.AspNetCore.App.Internal.Assets (blazor.web.js) — o Web publicado ficava sem interatividade.
+# Este segundo restore usa o cache da camada anterior e só baixa o que faltou.
+RUN dotnet publish ${PROJECT}/${PROJECT}.csproj -c Release -o /app /p:UseAppHost=false
 
 FROM mcr.microsoft.com/dotnet/${RUNTIME}:${DOTNET_VERSION} AS final
 ARG PROJECT
