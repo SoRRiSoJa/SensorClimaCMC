@@ -141,6 +141,8 @@ O que o compose resolve sozinho:
 (`WEATHER_LATITUDE`, `WEATHER_LONGITUDE`, `WEATHER_LOCATION_NAME`, `WEATHER_ELEVATION_M`) e rode `docker compose up -d api`.
 Em desenvolvimento, use `dotnet user-secrets --id sensorclima-cmc set "Weather:Latitude" "<lat>"` (e `Longitude`).
 O repositório é público: não grave a sua localização em `appsettings.json`. Veja [TEMPO.md](TEMPO.md) §5.
+Para simular uma estação no seu local, use `SIMULATOR_LOCATION` (ex.: o nome da cidade) e deixe `SIMULATOR_ELEVATION_M` vazio:
+o simulador usa `WEATHER_ELEVATION_M` e envia a pressão da estação, como o BME280 real.
 A API precisa de saída para `api.open-meteo.com` e `gibs.earthdata.nasa.gov`, e o navegador de quem abre o painel precisa de
 acesso a `gibs.earthdata.nasa.gov` (imagens do mapa).
 

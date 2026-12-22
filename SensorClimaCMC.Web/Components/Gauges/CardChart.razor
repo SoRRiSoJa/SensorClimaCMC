@@ -36,7 +36,7 @@
             {
                 <path class="cchart__line cchart__line--@s.Slot" d="@LinePath(s.Points)" />
             }
-            @if (Series.Count > 0 && Series[0].Points.Count > 1 && MarkExtremes)
+            @if (Series.Count > 0 && Series[0].Points.Count >= MinPointsForExtremes && MarkExtremes)
             {
                 var pts = Series[0].Points;
                 var min = pts.MinBy(p => p.Value)!;
@@ -85,6 +85,8 @@
     [Parameter] public string EmptyText { get; set; } = "Sem dados no período.";
 
     private const int L = 40, T = 20, B = 22;
+    /// <summary>Com poucos pontos, mín/máx só repetem o valor final e se amontoam.</summary>
+    private const int MinPointsForExtremes = 6;
     private int W => Width;
     /// <summary>Margem direita = largura estimada do maior rótulo final (≈ 7,2 px por caractere a 13 px).</summary>
     private int R = 46;

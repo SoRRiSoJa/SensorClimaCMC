@@ -10,6 +10,8 @@
 //   BASE_TOPIC (sensors/readings) INTERVAL_MS (2000) LOCATION (ESCRITORIO)
 //   INVALID_EVERY (0 = nunca; N = envia uma mensagem inválida a cada N ciclos, para testar a Inbox)
 //   CYCLES (0 = infinito)
+//   ELEVATION_M (0) — altitude da estação simulada: a pressão publicada é a DA ESTAÇÃO (como o BME280 real mede),
+//   reduzida a partir de ~1013 hPa ao nível do mar; a altitude publicada acompanha.
 //   RAIN (true) — pluviômetro "PLUVIOMETRO - {LOCATION}", Type 8: total acumulado de basculadas, publicado como o
 //   firmware (quando muda ou a cada RAIN_HEARTBEAT_CYCLES ciclos). RAIN_START_CHANCE (0.004 por ciclo) controla as pancadas.
 // =====================================================================================
@@ -34,7 +36,7 @@ var clientOptions = new MqttClientOptionsBuilder()
     .WithProtocolVersion(MQTTnet.Formatter.MqttProtocolVersion.V311) // mesmo protocolo do PubSubClient
     .Build();
 
-var model = new WeatherModel();
+var model = new WeatherModel(settings.ElevationMeters);
 var rain = new RainGaugeModel(settings.RainStartChance);
 var lastRainPublished = -1L;
 var cycle = 0;
@@ -119,7 +121,8 @@ async Task PublishAsync(string topic, string payload)
 }
 
 internal sealed record Settings(string Host, int Port, string User, string Password, string BaseTopic, int IntervalMs,
-    string Location, int InvalidEvery, int Cycles, bool Rain, double RainStartChance, int RainHeartbeatCycles)
+    string Location, int InvalidEvery, int Cycles, bool Rain, double RainStartChance, int RainHeartbeatCycles,
+    double ElevationMeters)
 {
     public static Settings Load(string[] args)
     {
@@ -155,12 +158,13 @@ internal sealed record Settings(string Host, int Port, string User, string Passw
             Get("LOCATION", "ESCRITORIO"), GetInt("INVALID_EVERY", 0), GetInt("CYCLES", 0),
             !string.Equals(Get("RAIN", "true"), "false", StringComparison.OrdinalIgnoreCase),
             double.TryParse(Get("RAIN_START_CHANCE", ""), CultureInfo.InvariantCulture, out var chance) ? chance : 0.004,
-            Math.Max(1, GetInt("RAIN_HEARTBEAT_CYCLES", 30)));
+            Math.Max(1, GetInt("RAIN_HEARTBEAT_CYCLES", 30)),
+            double.TryParse(Get("ELEVATION_M", ""), CultureInfo.InvariantCulture, out var elevation) ? elevation : 0);
     }
 }
 
 /// <summary>Clima de escritório plausível: variação diária lenta + ruído + random walk do ar interno.</summary>
-internal sealed class WeatherModel
+internal sealed class WeatherModel(double elevationMeters = 0)
 {
     private double _eco2 = 520, _etvoc = 40, _pressureHpa = 1013.2;
 
@@ -171,10 +175,13 @@ internal sealed class WeatherModel
         var temperature = 24 + 2.5 * daily + Noise(0.08);
         var humidity = Math.Clamp(58 - 6 * daily + Noise(0.4), 20, 95);
         _pressureHpa = Math.Clamp(_pressureHpa + Noise(0.05), 995, 1030);
-        var altitude = 44330 * (1 - Math.Pow(_pressureHpa / 1013.25, 1 / 5.255));
+        // _pressureHpa é a pressão ao nível do mar; o sensor mede a da estação (fórmula hipsométrica, inversa da usada na central)
+        var h = elevationMeters;
+        var station = _pressureHpa * Math.Pow(1 - 0.0065 * h / (temperature + 0.0065 * h + 273.15), 5.257);
+        var altitude = 44330 * (1 - Math.Pow(station / 1013.25, 1 / 5.255));
         _eco2 = Math.Clamp(_eco2 + Noise(12) + (_eco2 < 900 ? 1.5 : -3), 400, 2400);
         _etvoc = Math.Clamp((_eco2 - 400) * 0.15 + Noise(4), 0, 1100);
-        return (temperature, humidity, _pressureHpa * 100, altitude, _eco2, _etvoc);
+        return (temperature, humidity, station * 100, altitude, _eco2, _etvoc);
     }
 
     private static double Noise(double amplitude) => (Random.Shared.NextDouble() * 2 - 1) * amplitude;

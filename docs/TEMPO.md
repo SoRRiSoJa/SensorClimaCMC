@@ -62,9 +62,13 @@ Calculadas sobre os valores já combinados (`Domain/Services/Psychrometrics.cs`)
 | Pressão ao nível do mar | Fórmula hipsométrica da Bosch para o BME280: `P₀ = P · (1 − 0,0065h / (T + 0,0065h + 273,15))^−5,257` | Usa `Weather:ElevationMeters` ou, se vazio, a altitude do Open-Meteo. Resultado fora de 870–1090 hPa é descartado (ver abaixo) |
 | Tendência da pressão | Pressão combinada agora − há 3 h (intervalos de 10 min) | < 1 hPa: estável; ≥ 3,5 hPa: rápida. Exige histórico das 3 h |
 
-**Pressão ao nível do mar "—"**: o BME280 mede a pressão **da estação** (em São Paulo, ~925 hPa). O **simulador** publica valores
-que já estão ao nível do mar (~1013 hPa). Reduzi-los de novo daria um valor impossível (~1106 hPa), por isso o resultado é
-descartado. O mesmo aparece se a altitude configurada estiver errada.
+**Pressão ao nível do mar "—"**: o BME280 mede a pressão **da estação** (a 428 m, ~964 hPa). Se o sensor enviar um valor que já
+está ao nível do mar (~1013 hPa), reduzi-lo de novo daria um valor impossível, e o resultado é descartado. O mesmo aparece se a
+altitude configurada estiver errada. O **simulador** envia a pressão da estação para `ELEVATION_M` (no compose:
+`SIMULATOR_ELEVATION_M`, ou `WEATHER_ELEVATION_M` se vazio). Com `ELEVATION_M=0` ele envia a pressão ao nível do mar.
+
+Validação (Presidente Venceslau, 428 m): o simulador enviou 964,2 hPa da estação. A central reduziu para **1013,1 hPa**, e o
+Open-Meteo informava **1012,5 hPa** para a cidade no mesmo instante.
 
 ## 3. Fontes externas
 
